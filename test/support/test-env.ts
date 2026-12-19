@@ -1,0 +1,32 @@
+/** A complete, valid environment for tests (the app has no defaults, so tests supply every value themselves). */
+export function testEnv(overrides: Record<string, string> = {}): Record<string, string> {
+  return {
+    NODE_ENV: 'test',
+    PORT: '3000',
+    CORS_ORIGIN: 'http://localhost:3001',
+    DATABASE_HOST: 'unused-in-tests',
+    DATABASE_PORT: '5432',
+    DATABASE_USER: 'test',
+    DATABASE_PASSWORD: 'test',
+    DATABASE_NAME: 'test',
+    DATABASE_SSL: 'false',
+    DATABASE_SYNCHRONIZE: 'true',
+    SCRAPER_BASE_URL: 'https://support.example.com',
+    SCRAPER_LOCALE: 'en-us',
+    SCRAPER_MAX_ARTICLES: '0',
+    SCRAPER_PAGE_SIZE: '100',
+    SCRAPER_MAX_ATTEMPTS: '1',
+    SCRAPER_RETRY_BASE_MS: '1',
+    SCRAPER_TIMEOUT_MS: '1000',
+    SCRAPER_USER_AGENT: 'TestBot/1.0',
+    API_KEY: 'sk-test',
+    VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
+    PYTHON_BIN: 'python3',
+    UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
+    UPLOAD_TIMEOUT_MS: '1000',
+    ARTICLES_STORAGE_PATH: './storage/articles',
+    SYNC_STALE_JOB_MS: '7200000',
+    DASHBOARD_RECENT_SYNCS: '5',
+    ...overrides,
+  };
+}

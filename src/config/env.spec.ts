@@ -26,6 +26,7 @@ const valid: Record<string, string> = {
   UPLOAD_TIMEOUT_MS: '1800000',
   ARTICLES_STORAGE_PATH: './storage/articles',
   SYNC_STALE_JOB_MS: '7200000',
+  DASHBOARD_RECENT_SYNCS: '5',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -57,6 +58,7 @@ describe('validateEnv', () => {
       UPLOAD_TIMEOUT_MS: 1800000,
       ARTICLES_STORAGE_PATH: './storage/articles',
       SYNC_STALE_JOB_MS: 7200000,
+      DASHBOARD_RECENT_SYNCS: 5,
     });
   });
 
@@ -115,6 +117,13 @@ describe('validateEnv', () => {
 
     it('needs a positive stale-job limit', () => {
       expect(() => validateEnv({ ...valid, SYNC_STALE_JOB_MS: '0' })).toThrow(/SYNC_STALE_JOB_MS/);
+    });
+  });
+
+  describe('dashboard settings', () => {
+    it('lists at least one recent sync', () => {
+      expect(() => validateEnv({ ...valid, DASHBOARD_RECENT_SYNCS: '0' })).toThrow(/DASHBOARD_RECENT_SYNCS/);
+      expect(validateEnv({ ...valid, DASHBOARD_RECENT_SYNCS: '10' }).DASHBOARD_RECENT_SYNCS).toBe(10);
     });
   });
 
