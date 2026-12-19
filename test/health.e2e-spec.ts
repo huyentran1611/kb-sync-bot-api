@@ -34,6 +34,8 @@ describe('GET /api/v1/health (e2e)', () => {
       PYTHON_BIN: 'python3',
       UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
       UPLOAD_TIMEOUT_MS: '1000',
+      ARTICLES_STORAGE_PATH: './storage/articles',
+      SYNC_STALE_JOB_MS: '7200000',
     });
     // AppModule reads the environment when it is imported, so import it only after the values above are set
     const { AppModule } = await import('../src/app.module.js');

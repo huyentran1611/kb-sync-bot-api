@@ -24,6 +24,8 @@ const valid: Record<string, string> = {
   PYTHON_BIN: 'python3',
   UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
   UPLOAD_TIMEOUT_MS: '1800000',
+  ARTICLES_STORAGE_PATH: './storage/articles',
+  SYNC_STALE_JOB_MS: '7200000',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -53,6 +55,8 @@ describe('validateEnv', () => {
       PYTHON_BIN: 'python3',
       UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
       UPLOAD_TIMEOUT_MS: 1800000,
+      ARTICLES_STORAGE_PATH: './storage/articles',
+      SYNC_STALE_JOB_MS: 7200000,
     });
   });
 
@@ -99,6 +103,18 @@ describe('validateEnv', () => {
 
     it('needs a positive upload timeout', () => {
       expect(() => validateEnv({ ...valid, UPLOAD_TIMEOUT_MS: '0' })).toThrow(/UPLOAD_TIMEOUT_MS/);
+    });
+  });
+
+  describe('sync settings', () => {
+    it('names a missing storage folder or stale-job limit', () => {
+      const { ARTICLES_STORAGE_PATH, SYNC_STALE_JOB_MS, ...rest } = valid;
+      void [ARTICLES_STORAGE_PATH, SYNC_STALE_JOB_MS];
+      expect(() => validateEnv(rest)).toThrow(/ARTICLES_STORAGE_PATH: is required; SYNC_STALE_JOB_MS: is required/);
+    });
+
+    it('needs a positive stale-job limit', () => {
+      expect(() => validateEnv({ ...valid, SYNC_STALE_JOB_MS: '0' })).toThrow(/SYNC_STALE_JOB_MS/);
     });
   });
 
