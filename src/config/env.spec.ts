@@ -11,6 +11,14 @@ const valid: Record<string, string> = {
   DATABASE_NAME: 'appdb',
   DATABASE_SSL: 'false',
   DATABASE_SYNCHRONIZE: 'true',
+  SCRAPER_BASE_URL: 'https://support.example.com',
+  SCRAPER_LOCALE: 'en-us',
+  SCRAPER_MAX_ARTICLES: '50',
+  SCRAPER_PAGE_SIZE: '100',
+  SCRAPER_MAX_ATTEMPTS: '4',
+  SCRAPER_RETRY_BASE_MS: '500',
+  SCRAPER_TIMEOUT_MS: '30000',
+  SCRAPER_USER_AGENT: 'TestBot/1.0',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -27,6 +35,14 @@ describe('validateEnv', () => {
       DATABASE_NAME: 'appdb',
       DATABASE_SSL: false,
       DATABASE_SYNCHRONIZE: true,
+      SCRAPER_BASE_URL: 'https://support.example.com',
+      SCRAPER_LOCALE: 'en-us',
+      SCRAPER_MAX_ARTICLES: 50,
+      SCRAPER_PAGE_SIZE: 100,
+      SCRAPER_MAX_ATTEMPTS: 4,
+      SCRAPER_RETRY_BASE_MS: 500,
+      SCRAPER_TIMEOUT_MS: 30000,
+      SCRAPER_USER_AGENT: 'TestBot/1.0',
     });
   });
 
@@ -54,6 +70,27 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...valid, PORT: '-1' })).toThrow(/PORT/);
     expect(() => validateEnv({ ...valid, NODE_ENV: 'staging' })).toThrow(/NODE_ENV/);
     expect(() => validateEnv({ ...valid, DATABASE_PORT: 'x' })).toThrow(/DATABASE_PORT/);
+  });
+
+  describe('scraper settings', () => {
+    it('allows 0 articles (no limit) but not a negative number', () => {
+      expect(validateEnv({ ...valid, SCRAPER_MAX_ARTICLES: '0' }).SCRAPER_MAX_ARTICLES).toBe(0);
+      expect(() => validateEnv({ ...valid, SCRAPER_MAX_ARTICLES: '-1' })).toThrow(/SCRAPER_MAX_ARTICLES/);
+    });
+
+    it('rejects a page size above the 100 Zendesk allows, or below 1', () => {
+      expect(() => validateEnv({ ...valid, SCRAPER_PAGE_SIZE: '101' })).toThrow(/SCRAPER_PAGE_SIZE/);
+      expect(() => validateEnv({ ...valid, SCRAPER_PAGE_SIZE: '0' })).toThrow(/SCRAPER_PAGE_SIZE/);
+    });
+
+    it('needs at least one attempt and a positive timeout', () => {
+      expect(() => validateEnv({ ...valid, SCRAPER_MAX_ATTEMPTS: '0' })).toThrow(/SCRAPER_MAX_ATTEMPTS/);
+      expect(() => validateEnv({ ...valid, SCRAPER_TIMEOUT_MS: '0' })).toThrow(/SCRAPER_TIMEOUT_MS/);
+    });
+
+    it('requires SCRAPER_BASE_URL to be a URL', () => {
+      expect(() => validateEnv({ ...valid, SCRAPER_BASE_URL: 'support.example.com' })).toThrow(/SCRAPER_BASE_URL/);
+    });
   });
 
   describe('booleans', () => {

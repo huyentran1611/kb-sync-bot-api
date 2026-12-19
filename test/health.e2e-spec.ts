@@ -22,6 +22,14 @@ describe('GET /api/v1/health (e2e)', () => {
       DATABASE_NAME: 'test',
       DATABASE_SSL: 'false',
       DATABASE_SYNCHRONIZE: 'true',
+      SCRAPER_BASE_URL: 'https://support.example.com',
+      SCRAPER_LOCALE: 'en-us',
+      SCRAPER_MAX_ARTICLES: '1',
+      SCRAPER_PAGE_SIZE: '1',
+      SCRAPER_MAX_ATTEMPTS: '1',
+      SCRAPER_RETRY_BASE_MS: '1',
+      SCRAPER_TIMEOUT_MS: '1000',
+      SCRAPER_USER_AGENT: 'TestBot/1.0',
     });
     // swap the real Postgres connection for an in-memory one
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
