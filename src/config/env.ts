@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import { detectProvider } from '../modules/ai/provider.js';
+
+function isRecognisedKey(key: string): boolean {
+  try {
+    detectProvider(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Strictly "true" or "false" — anything else is an error, nothing is assumed. */
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
@@ -35,8 +45,8 @@ export const envSchema = z
     SCRAPER_TIMEOUT_MS: z.coerce.number().int().positive(),
     SCRAPER_USER_AGENT: z.string().min(1),
 
-    /** API key of the AI provider (OpenAI today); used by the upload script and the chat. */
-    API_KEY: z.string().min(1),
+    /** API key of the AI provider (OpenAI or Gemini, recognised by its prefix); used by the upload script and the chat. */
+    API_KEY: z.string().min(1).refine(isRecognisedKey, 'API_KEY must be an OpenAI key ("sk-...") or a Gemini key ("AIza...")'),
     /** Where the id of the vector store is kept: created on the first upload, reused on every later run. */
     VECTOR_STORE_STATE_FILE: z.string().min(1),
 
@@ -55,6 +65,15 @@ export const envSchema = z
     // Dashboard
     /** How many of the latest sync jobs GET /dashboard/stats lists. */
     DASHBOARD_RECENT_SYNCS: z.coerce.number().int().min(1),
+
+    // Chat
+    CHAT_MODEL: z.string().min(1),
+    /** Passages the file_search tool may return per question. */
+    CHAT_SEARCH_RESULTS: z.coerce.number().int().min(1),
+    /** Earlier messages of a conversation sent to the model with each question. 0 = none. */
+    CHAT_HISTORY_LIMIT: z.coerce.number().int().min(0),
+    /** Conversations returned by GET /chat/conversations. */
+    CHAT_CONVERSATIONS_LIMIT: z.coerce.number().int().min(1),
 
     DATABASE_SSL: bool,
     /** Let TypeORM create/alter tables from the entities (no migrations yet). */
