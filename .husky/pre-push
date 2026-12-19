@@ -1,0 +1,5 @@
+# Runs before every `git push`. Each step is skipped if the project has no such script yet.
+npm run lint --if-present
+npm run typecheck --if-present
+npm test --if-present
+npm run build --if-present
