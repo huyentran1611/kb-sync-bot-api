@@ -21,6 +21,20 @@ export const envSchema = z
     DATABASE_USER: z.string().min(1).optional(),
     DATABASE_PASSWORD: z.string().min(1).optional(),
     DATABASE_NAME: z.string().min(1).optional(),
+    // Scraper (Zendesk Help Center API)
+    SCRAPER_BASE_URL: z.url(),
+    SCRAPER_LOCALE: z.string().min(1),
+    /** Max articles per run, most recently updated first. 0 = no limit. */
+    SCRAPER_MAX_ARTICLES: z.coerce.number().int().min(0),
+    /** Articles per request; Zendesk allows at most 100. */
+    SCRAPER_PAGE_SIZE: z.coerce.number().int().min(1).max(100),
+    /** Total tries per request, including the first one. */
+    SCRAPER_MAX_ATTEMPTS: z.coerce.number().int().min(1),
+    /** Wait before the first retry; doubles on each further retry. */
+    SCRAPER_RETRY_BASE_MS: z.coerce.number().int().min(0),
+    SCRAPER_TIMEOUT_MS: z.coerce.number().int().positive(),
+    SCRAPER_USER_AGENT: z.string().min(1),
+
     DATABASE_SSL: bool,
     /** Let TypeORM create/alter tables from the entities (no migrations yet). */
     DATABASE_SYNCHRONIZE: bool,
