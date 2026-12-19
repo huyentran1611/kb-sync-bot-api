@@ -15,5 +15,8 @@ __pycache__/
 # lockfile
 package-lock.json
 
+# id of the vector store created automatically (see VECTOR_STORE_STATE_FILE)
+storage/vector-store-id
+
 # local notes (tech stack + roadmap) - not pushed
 docs/

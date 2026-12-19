@@ -35,6 +35,17 @@ export const envSchema = z
     SCRAPER_TIMEOUT_MS: z.coerce.number().int().positive(),
     SCRAPER_USER_AGENT: z.string().min(1),
 
+    /** API key of the AI provider (OpenAI today); used by the upload script and the chat. */
+    API_KEY: z.string().min(1),
+    /** Where the id of the vector store is kept: created on the first upload, reused on every later run. */
+    VECTOR_STORE_STATE_FILE: z.string().min(1),
+
+    // Python script that uploads the Markdown files
+    PYTHON_BIN: z.string().min(1),
+    UPLOAD_SCRIPT_PATH: z.string().min(1),
+    /** Kill the script when a single run takes longer than this. */
+    UPLOAD_TIMEOUT_MS: z.coerce.number().int().positive(),
+
     DATABASE_SSL: bool,
     /** Let TypeORM create/alter tables from the entities (no migrations yet). */
     DATABASE_SYNCHRONIZE: bool,

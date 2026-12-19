@@ -19,6 +19,11 @@ const valid: Record<string, string> = {
   SCRAPER_RETRY_BASE_MS: '500',
   SCRAPER_TIMEOUT_MS: '30000',
   SCRAPER_USER_AGENT: 'TestBot/1.0',
+  API_KEY: 'sk-test',
+  VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
+  PYTHON_BIN: 'python3',
+  UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
+  UPLOAD_TIMEOUT_MS: '1800000',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -43,6 +48,11 @@ describe('validateEnv', () => {
       SCRAPER_RETRY_BASE_MS: 500,
       SCRAPER_TIMEOUT_MS: 30000,
       SCRAPER_USER_AGENT: 'TestBot/1.0',
+      API_KEY: 'sk-test',
+      VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
+      PYTHON_BIN: 'python3',
+      UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
+      UPLOAD_TIMEOUT_MS: 1800000,
     });
   });
 
@@ -70,6 +80,26 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...valid, PORT: '-1' })).toThrow(/PORT/);
     expect(() => validateEnv({ ...valid, NODE_ENV: 'staging' })).toThrow(/NODE_ENV/);
     expect(() => validateEnv({ ...valid, DATABASE_PORT: 'x' })).toThrow(/DATABASE_PORT/);
+  });
+
+  describe('upload settings', () => {
+    it('names a missing API key or state file instead of starting without them', () => {
+      const { API_KEY, VECTOR_STORE_STATE_FILE, ...rest } = valid;
+      void [API_KEY, VECTOR_STORE_STATE_FILE];
+      expect(() => validateEnv(rest)).toThrow(/API_KEY: is required; VECTOR_STORE_STATE_FILE: is required/);
+    });
+
+    it('treats an empty key as missing', () => {
+      expect(() => validateEnv({ ...valid, API_KEY: '' })).toThrow(/API_KEY: is required/);
+    });
+
+    it('does not ask for a vector store id: it is created on the first upload', () => {
+      expect(Object.keys(validateEnv(valid))).not.toContain('OPENAI_VECTOR_STORE_ID');
+    });
+
+    it('needs a positive upload timeout', () => {
+      expect(() => validateEnv({ ...valid, UPLOAD_TIMEOUT_MS: '0' })).toThrow(/UPLOAD_TIMEOUT_MS/);
+    });
   });
 
   describe('scraper settings', () => {
