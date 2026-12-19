@@ -18,5 +18,4 @@ RUN pip install --no-cache-dir --break-system-packages -r scripts/requirements.t
 COPY --from=build /app/dist ./dist
 COPY scripts ./scripts
 RUN mkdir -p storage/articles
-EXPOSE 3000
 CMD ["node", "dist/main.js"]
