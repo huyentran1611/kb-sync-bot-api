@@ -52,6 +52,10 @@ export const envSchema = z
     /** A job still "running" after this long is assumed dead (crashed process) and is marked as failed. */
     SYNC_STALE_JOB_MS: z.coerce.number().int().positive(),
 
+    // Dashboard
+    /** How many of the latest sync jobs GET /dashboard/stats lists. */
+    DASHBOARD_RECENT_SYNCS: z.coerce.number().int().min(1),
+
     DATABASE_SSL: bool,
     /** Let TypeORM create/alter tables from the entities (no migrations yet). */
     DATABASE_SYNCHRONIZE: bool,
