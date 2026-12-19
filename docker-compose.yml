@@ -1,12 +1,15 @@
+# Every value comes from .env. A missing variable stops compose with a clear message
+# instead of silently falling back to a hardcoded default.
 services:
   postgres:
     image: postgres:16-alpine
+    command: ["postgres", "-p", "${DATABASE_PORT:?DATABASE_PORT is required}"]
     environment:
-      POSTGRES_USER: ${DATABASE_USER:-postgres}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-postgres}
-      POSTGRES_DB: ${DATABASE_NAME:-optibot}
+      POSTGRES_USER: ${DATABASE_USER:?DATABASE_USER is required}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+      POSTGRES_DB: ${DATABASE_NAME:?DATABASE_NAME is required}
     ports:
-      - "5432:5432"
+      - "${DATABASE_PORT}:${DATABASE_PORT}"
     volumes:
       - pgdata:/var/lib/postgresql/data
 
@@ -14,11 +17,12 @@ services:
     build: .
     env_file: .env
     environment:
+      # inside the compose network the database is reached by its service name
       DATABASE_HOST: postgres
     depends_on:
       - postgres
     ports:
-      - "3000:3000"
+      - "${PORT:?PORT is required}:${PORT}"
     volumes:
       - ./storage:/app/storage
 
