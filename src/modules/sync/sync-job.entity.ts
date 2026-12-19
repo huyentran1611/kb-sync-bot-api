@@ -35,6 +35,9 @@ export class SyncJob {
   @Column({ name: 'skipped_count', type: 'int', default: 0 })
   skippedCount: number;
 
+  @Column({ name: 'removed_count', type: 'int', default: 0 })
+  removedCount: number;
+
   @Column({ name: 'error_message', type: 'text', nullable: true })
   errorMessage: string | null;
 

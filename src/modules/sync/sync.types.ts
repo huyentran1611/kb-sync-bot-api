@@ -16,5 +16,7 @@ export interface SyncSummary {
   added: number;
   updated: number;
   skipped: number;
+  /** Articles deleted because they are gone from the support site. */
+  removed: number;
   failed: number;
 }

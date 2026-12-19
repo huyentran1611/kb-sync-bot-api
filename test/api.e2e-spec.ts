@@ -36,7 +36,16 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
   let gate: Promise<void> | null;
   let fileCounter: number;
   const ask = vi.fn<() => Promise<AskResult>>();
-  const http = () => request(app.getHttpServer());
+  const ADMIN = { Authorization: `Bearer ${testEnv().ADMIN_API_TOKEN}` };
+  /** Requests as the admin: every verb carries the bearer token. Use raw() for requests without it. */
+  const http = () => {
+    const server = request(app.getHttpServer());
+    return {
+      get: (url: string) => server.get(url).set(ADMIN),
+      post: (url: string) => server.post(url).set(ADMIN),
+    };
+  };
+  const raw = () => request(app.getHttpServer());
 
   async function waitForIdle() {
     await vi.waitFor(async () => {
@@ -96,6 +105,25 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
   afterEach(async () => {
     await app.close();
     rmSync(storage, { recursive: true, force: true });
+  });
+
+  describe('admin token', () => {
+    it.each(['/sync/status', '/sync/history', '/dashboard/stats'])('GET %s needs the bearer token', async (path) => {
+      await raw().get(`${API}${path}`).expect(401);
+      await raw().get(`${API}${path}`).set('Authorization', 'Bearer wrong-token-value-0000').expect(401);
+      await raw().get(`${API}${path}`).set(ADMIN).expect(200);
+    });
+
+    it('POST /sync/trigger needs the token and starts nothing without it', async () => {
+      await raw().post(`${API}/sync/trigger`).expect(401);
+      expect((await http().get(`${API}/sync/status`).expect(200)).body).toEqual({ running: false, job: null });
+    });
+
+    it('leaves articles, chat and health public', async () => {
+      await raw().get(`${API}/articles`).expect(200);
+      await raw().get(`${API}/chat/conversations`).expect(200);
+      await raw().get(`${API}/health`).expect(200);
+    });
   });
 
   describe('synchronization', () => {
@@ -214,6 +242,16 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
 
       const list = await http().get(`${API}/chat/conversations`).expect(200);
       expect(list.body).toEqual([expect.objectContaining({ id: first.body.conversationId, preview: 'How do I add a YouTube video?' })]);
+    });
+
+    it('answers 429 with Retry-After once a client sends more than CHAT_RATE_LIMIT_MAX messages in the window', async () => {
+      ask.mockResolvedValue({ text: 'ok', citations: [] });
+      const max = Number(testEnv().CHAT_RATE_LIMIT_MAX);
+      for (let i = 0; i < max; i++) await raw().post(`${API}/chat/messages`).send({ message: `q${i}` }).expect(200);
+      const res = await raw().post(`${API}/chat/messages`).send({ message: 'one too many' }).expect(429);
+      expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+      expect(ask).toHaveBeenCalledTimes(max);
+      await raw().get(`${API}/chat/conversations`).expect(200); // only sending is limited
     });
 
     it('validates the request body', async () => {

@@ -2,7 +2,7 @@
 let input = '';
 process.stdin.setEncoding('utf8').on('data', (d) => (input += d)).on('end', () => {
   const payload = JSON.parse(input);
-  console.error(`fake upload: ${payload.files.length} file(s)`);
+  console.error(`fake upload: ${payload.files.length} file(s), ${payload.deleteFileIds?.length ?? 0} to remove`);
   switch (payload.vectorStoreId) {
     case 'vs_crash':
       console.error('Traceback: boom');
@@ -32,5 +32,11 @@ process.stdin.setEncoding('utf8').on('data', (d) => (input += d)).on('end', () =
       vectorStoreId: payload.vectorStoreId ?? null,
     },
   }));
-  process.stdout.write(JSON.stringify({ vectorStoreId, vectorStoreCreated: created, results }));
+  const output = { vectorStoreId, vectorStoreCreated: created, results };
+  if (payload.deleteFileIds?.length) {
+    output.removed = payload.deleteFileIds.filter((id) => !id.includes('omit')).map((fileId) =>
+      fileId.includes('fail') ? { fileId, status: 'failed', error: 'RuntimeError: nope' } : { fileId, status: 'removed', error: null },
+    );
+  }
+  process.stdout.write(JSON.stringify(output));
 });

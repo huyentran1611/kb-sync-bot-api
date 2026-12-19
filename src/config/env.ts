@@ -27,6 +27,36 @@ const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 /** Connection settings that are only required when DATABASE_URL is not set. */
 const DISCRETE_DATABASE_VARS = ['DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_USER', 'DATABASE_PASSWORD', 'DATABASE_NAME'] as const;
 
+/** Database settings. Shared by the whole schema and by the migration CLI, which needs nothing else. */
+const databaseFields = {
+  /** Railway/Render style connection string. When set it wins over the discrete DATABASE_* settings. */
+  DATABASE_URL: z.string().min(1).optional(),
+  DATABASE_HOST: z.string().min(1).optional(),
+  DATABASE_PORT: z.coerce.number().int().positive().optional(),
+  DATABASE_USER: z.string().min(1).optional(),
+  DATABASE_PASSWORD: z.string().min(1).optional(),
+  DATABASE_NAME: z.string().min(1).optional(),
+  DATABASE_SSL: bool,
+  /** Let TypeORM create/alter tables from the entities. Use migrations instead for anything beyond local development. */
+  DATABASE_SYNCHRONIZE: bool,
+  /** Apply the pending migrations (src/database/migrations) when the app starts. Not together with DATABASE_SYNCHRONIZE. */
+  DATABASE_MIGRATIONS_RUN: bool,
+};
+
+type DatabaseSettings = z.infer<z.ZodObject<typeof databaseFields>>;
+
+function checkDatabase(env: DatabaseSettings, ctx: z.RefinementCtx): void {
+  if (env.DATABASE_SYNCHRONIZE && env.DATABASE_MIGRATIONS_RUN) {
+    ctx.addIssue({ code: 'custom', path: ['DATABASE_MIGRATIONS_RUN'], message: 'cannot be true together with DATABASE_SYNCHRONIZE: use one of them' });
+  }
+  if (env.DATABASE_URL) return;
+  for (const name of DISCRETE_DATABASE_VARS) {
+    if (env[name] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [name], message: 'is required when DATABASE_URL is not set' });
+    }
+  }
+}
+
 // No defaults on purpose: every value must come from .env (see .env.example).
 export const envSchema = z
   .object({
@@ -35,13 +65,7 @@ export const envSchema = z
     /** Comma-separated frontend origins allowed by CORS (use * for any). */
     CORS_ORIGIN: z.string().min(1),
 
-    /** Railway/Render style connection string. When set it wins over the discrete DATABASE_* settings. */
-    DATABASE_URL: z.string().min(1).optional(),
-    DATABASE_HOST: z.string().min(1).optional(),
-    DATABASE_PORT: z.coerce.number().int().positive().optional(),
-    DATABASE_USER: z.string().min(1).optional(),
-    DATABASE_PASSWORD: z.string().min(1).optional(),
-    DATABASE_NAME: z.string().min(1).optional(),
+    ...databaseFields,
     // Daily sync inside the app. The one-shot job (`npm run sync`) never reads these.
     /** Run the sync on a schedule while the app is up. Keep false when the platform's cron runs `npm run sync`. */
     SCRAPER_CRON_ENABLED: bool,
@@ -94,25 +118,39 @@ export const envSchema = z
     /** Conversations returned by GET /chat/conversations. */
     CHAT_CONVERSATIONS_LIMIT: z.coerce.number().int().min(1),
 
-    DATABASE_SSL: bool,
-    /** Let TypeORM create/alter tables from the entities (no migrations yet). */
-    DATABASE_SYNCHRONIZE: bool,
+
+    /** Bearer token for the admin endpoints (/sync/*, /dashboard/*). At least 16 characters. */
+    ADMIN_API_TOKEN: z.string().min(16),
+    /** Chat messages one client may send per window. */
+    CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1),
+    CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1),
+    /** Remove from the vector store and the database the articles that are gone from the support site. Needs SCRAPER_MAX_ARTICLES=0 (a full crawl). */
+    SYNC_REMOVE_DELETED: bool,
   })
   .superRefine((env, ctx) => {
-    if (env.DATABASE_URL) return;
-    for (const name of DISCRETE_DATABASE_VARS) {
-      if (env[name] === undefined) {
-        ctx.addIssue({ code: 'custom', path: [name], message: 'is required when DATABASE_URL is not set' });
-      }
+    checkDatabase(env, ctx);
+    if (env.SYNC_REMOVE_DELETED && env.SCRAPER_MAX_ARTICLES !== 0) {
+      ctx.addIssue({ code: 'custom', path: ['SYNC_REMOVE_DELETED'], message: 'needs SCRAPER_MAX_ARTICLES=0: with a limit the crawl is partial, so a missing article is not a deleted one' });
     }
   });
+
+const databaseSchema = z.object(databaseFields).superRefine(checkDatabase);
 
 export type Env = z.infer<typeof envSchema>;
 
 /** Used by ConfigModule: treat empty strings (e.g. `CORS_ORIGIN=`) as "not set". */
 export function validateEnv(raw: Record<string, unknown>): Env {
+  return parseEnv(envSchema, raw);
+}
+
+/** Only the database settings: what the migration CLI needs (no API key, no chat settings...). */
+export function validateDatabaseEnv(raw: Record<string, unknown>): DatabaseSettings {
+  return parseEnv(databaseSchema, raw);
+}
+
+function parseEnv<T>(schema: z.ZodType<T>, raw: Record<string, unknown>): T {
   const cleaned = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== '' && v !== undefined));
-  const parsed = envSchema.safeParse(cleaned);
+  const parsed = schema.safeParse(cleaned);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => {

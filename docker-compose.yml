@@ -19,6 +19,8 @@ services:
     environment:
       # inside the compose network the database is reached by its service name
       DATABASE_HOST: postgres
+      # the image is Linux with python3 only; .env may say python for a Windows host
+      PYTHON_BIN: python3
     depends_on:
       - postgres
     ports:

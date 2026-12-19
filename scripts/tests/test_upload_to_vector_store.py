@@ -164,6 +164,57 @@ class RunTests(unittest.TestCase):
             run_openai(client, {"files": [{"path": self._file("a.md"), "name": "a.md"}]})
 
 
+class RemoveTests(unittest.TestCase):
+    def test_openai_removes_from_the_store_and_deletes_the_file(self):
+        client = FakeClient(lambda n: completed())
+        out = run_openai(client, {"vectorStoreId": "vs_1", "files": [], "deleteFileIds": ["file-a", "file-b"]})
+        self.assertEqual(out["removed"], [
+            {"fileId": "file-a", "status": "removed", "error": None},
+            {"fileId": "file-b", "status": "removed", "error": None},
+        ])
+        self.assertEqual(client.vs_files.deleted, [("vs", "file-a", "vs_1"), ("vs", "file-b", "vs_1")])
+        self.assertEqual(client.deleted_files, ["file-a", "file-b"])
+
+    def test_openai_keeps_going_after_one_failure_and_reports_it(self):
+        client = FakeClient(lambda n: completed())
+        original = client.vs_files.delete
+
+        def flaky(file_id, vector_store_id=None):
+            if file_id == "file-a":
+                raise RuntimeError("not found")
+            original(file_id, vector_store_id)
+
+        client.vs_files.delete = flaky
+        out = run_openai(client, {"vectorStoreId": "vs_1", "files": [], "deleteFileIds": ["file-a", "file-b"]})
+        self.assertEqual([r["status"] for r in out["removed"]], ["failed", "removed"])
+        self.assertIn("not found", out["removed"][0]["error"])
+
+    def test_a_failure_deleting_the_file_itself_still_counts_as_removed(self):
+        client = FakeClient(lambda n: completed(), files_delete_error=RuntimeError("nope"))
+        out = run_openai(client, {"vectorStoreId": "vs_1", "files": [], "deleteFileIds": ["file-a"]})
+        self.assertEqual(out["removed"][0]["status"], "removed")
+
+    def test_gemini_deletes_the_document(self):
+        client = FakeGeminiClient()
+        out = up.run(up.GeminiStore(client, sleep=lambda s: None), {"vectorStoreId": "fileSearchStores/s", "files": [], "deleteFileIds": ["fileSearchStores/s/documents/old"]})
+        self.assertEqual(out["removed"], [{"fileId": "fileSearchStores/s/documents/old", "status": "removed", "error": None}])
+        self.assertEqual(client.deleted, [("fileSearchStores/s/documents/old", {"force": True})])
+
+    def test_gemini_reports_a_failed_delete(self):
+        client = FakeGeminiClient(delete_error=RuntimeError("denied"))
+        out = up.run(up.GeminiStore(client, sleep=lambda s: None), {"vectorStoreId": "fileSearchStores/s", "files": [], "deleteFileIds": ["fileSearchStores/s/documents/old"]})
+        self.assertEqual(out["removed"][0]["status"], "failed")
+        self.assertIn("denied", out["removed"][0]["error"])
+
+    def test_no_removed_key_without_deleteFileIds(self):
+        out = run_openai(FakeClient(lambda n: completed()), {"vectorStoreId": "vs_1", "files": []})
+        self.assertNotIn("removed", out)
+
+    def test_deleteFileIds_must_be_a_list(self):
+        with self.assertRaises(ValueError):
+            run_openai(FakeClient(lambda n: completed()), {"vectorStoreId": "vs_1", "files": [], "deleteFileIds": "file-a"})
+
+
 class DetectProvider(unittest.TestCase):
     def test_keys(self):
         self.assertEqual(up.detect_provider("sk-abc"), "openai")

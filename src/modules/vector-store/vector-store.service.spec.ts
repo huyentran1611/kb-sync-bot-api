@@ -139,6 +139,30 @@ describe('VectorStoreService', () => {
     });
   });
 
+  describe('remove', () => {
+    it('asks the script to delete the files and returns one result per id', async () => {
+      const results = await service().remove(['file-a', 'file-fail-b']);
+      expect(results).toEqual([
+        { fileId: 'file-a', status: 'removed', error: null },
+        { fileId: 'file-fail-b', status: 'failed', error: 'RuntimeError: nope' },
+      ]);
+    });
+
+    it('does nothing for an empty list', async () => {
+      expect(await service().remove([])).toEqual([]);
+    });
+
+    it('has nothing to remove before the first upload (no store yet), so it does not start the script', async () => {
+      rmSync(join(dir, 'nested'), { recursive: true, force: true });
+      expect(await service({ PYTHON_BIN: 'definitely-not-installed' }).remove(['file-a'])).toEqual([{ fileId: 'file-a', status: 'removed', error: null }]);
+    });
+
+    it('marks a file the script did not report as failed instead of assuming it is gone', async () => {
+      const results = await service().remove(['file-omitted']);
+      expect(results).toEqual([{ fileId: 'file-omitted', status: 'failed', error: 'the upload script did not report this file' }]);
+    });
+  });
+
   describe('currentVectorStoreId', () => {
     it('is undefined before the first upload and the saved id afterwards', async () => {
       rmSync(join(dir, 'nested'), { recursive: true, force: true });

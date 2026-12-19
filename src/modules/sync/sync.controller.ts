@@ -1,11 +1,13 @@
-import { Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AdminGuard } from '../../common/admin.guard.js';
 import { PaginationQuery, paginated, skipOf, type Paginated } from '../../common/pagination.js';
 import { SyncJob, SyncStatus, SyncTrigger } from './sync-job.entity.js';
 import { SyncService } from './sync.service.js';
 
 @Controller('sync')
+@UseGuards(AdminGuard)
 export class SyncController {
   constructor(
     private readonly sync: SyncService,
