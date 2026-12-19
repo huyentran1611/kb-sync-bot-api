@@ -27,6 +27,10 @@ const valid: Record<string, string> = {
   ARTICLES_STORAGE_PATH: './storage/articles',
   SYNC_STALE_JOB_MS: '7200000',
   DASHBOARD_RECENT_SYNCS: '5',
+  CHAT_MODEL: 'gpt-test',
+  CHAT_SEARCH_RESULTS: '5',
+  CHAT_HISTORY_LIMIT: '10',
+  CHAT_CONVERSATIONS_LIMIT: '50',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -59,6 +63,10 @@ describe('validateEnv', () => {
       ARTICLES_STORAGE_PATH: './storage/articles',
       SYNC_STALE_JOB_MS: 7200000,
       DASHBOARD_RECENT_SYNCS: 5,
+      CHAT_MODEL: 'gpt-test',
+      CHAT_SEARCH_RESULTS: 5,
+      CHAT_HISTORY_LIMIT: 10,
+      CHAT_CONVERSATIONS_LIMIT: 50,
     });
   });
 
@@ -99,6 +107,15 @@ describe('validateEnv', () => {
       expect(() => validateEnv({ ...valid, API_KEY: '' })).toThrow(/API_KEY: is required/);
     });
 
+    it('accepts an OpenAI key and a Gemini key', () => {
+      expect(validateEnv({ ...valid, API_KEY: 'sk-proj-abc' }).API_KEY).toBe('sk-proj-abc');
+      expect(validateEnv({ ...valid, API_KEY: 'AIzaSyExample' }).API_KEY).toBe('AIzaSyExample');
+    });
+
+    it('rejects a key that belongs to neither provider, naming the variable', () => {
+      expect(() => validateEnv({ ...valid, API_KEY: 'hello' })).toThrow(/API_KEY: API_KEY must be an OpenAI key/);
+    });
+
     it('does not ask for a vector store id: it is created on the first upload', () => {
       expect(Object.keys(validateEnv(valid))).not.toContain('OPENAI_VECTOR_STORE_ID');
     });
@@ -117,6 +134,21 @@ describe('validateEnv', () => {
 
     it('needs a positive stale-job limit', () => {
       expect(() => validateEnv({ ...valid, SYNC_STALE_JOB_MS: '0' })).toThrow(/SYNC_STALE_JOB_MS/);
+    });
+  });
+
+  describe('chat settings', () => {
+    it('allows no history (0) but needs at least one search result and one listed conversation', () => {
+      expect(validateEnv({ ...valid, CHAT_HISTORY_LIMIT: '0' }).CHAT_HISTORY_LIMIT).toBe(0);
+      expect(() => validateEnv({ ...valid, CHAT_HISTORY_LIMIT: '-1' })).toThrow(/CHAT_HISTORY_LIMIT/);
+      expect(() => validateEnv({ ...valid, CHAT_SEARCH_RESULTS: '0' })).toThrow(/CHAT_SEARCH_RESULTS/);
+      expect(() => validateEnv({ ...valid, CHAT_CONVERSATIONS_LIMIT: '0' })).toThrow(/CHAT_CONVERSATIONS_LIMIT/);
+    });
+
+    it('names a missing model', () => {
+      const { CHAT_MODEL, ...rest } = valid;
+      void CHAT_MODEL;
+      expect(() => validateEnv(rest)).toThrow(/CHAT_MODEL: is required/);
     });
   });
 

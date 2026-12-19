@@ -1,15 +1,18 @@
-"""Upload Markdown articles to an OpenAI Vector Store (via the OpenAI API).
+"""Upload Markdown articles to a vector store: OpenAI Vector Store or Gemini File Search store.
+
+The provider is picked from API_KEY: "sk-..." is OpenAI, "AIza..." is Gemini.
 
 Called by the NestJS sync module, but usable standalone.
 
 Input (JSON on stdin, or --manifest FILE):
     {
-      "vectorStoreId": "vs_...",              # optional: when missing, a new vector store is created
+      "vectorStoreId": "vs_...",              # optional: when missing, a new store is created
+                                              # (Gemini: "fileSearchStores/...")
       "files": [
         {"path": "/abs/add-youtube-video.md",   # file to upload
-         "name": "add-youtube-video.md",        # filename stored in OpenAI (shown in citations)
+         "name": "add-youtube-video.md",        # filename stored at the provider (shown in citations)
          "replaceFileId": "file-abc",           # optional: previous version to delete after success
-         "attributes": {"url": "...", "title": "..."}}   # optional vector-store file attributes
+         "attributes": {"url": "...", "title": "..."}}   # optional file attributes
       ]
     }
 
@@ -20,14 +23,15 @@ Output (JSON on stdout, one object; logs go to stderr):
      "uploaded": N, "failed": N}
 
 Exit code is 0 when the script ran (inspect `failed`), 2 on invalid input / missing config.
-API_KEY (the OpenAI API key) must be set in the environment.
+API_KEY (an OpenAI or a Gemini key) must be set in the environment.
 
 When no "vectorStoreId" is given, the script creates a vector store first, logs its id and returns it
 in the output so the caller can keep using it on later runs.
 
-Chunk counts: the API does not return the number of chunks, so `estimatedChunks` is derived
-from the file size using the default chunking strategy (800-token chunks, 400-token overlap,
-~4 bytes/token).
+Chunk counts: neither API returns the number of chunks, so `estimatedChunks` is derived from the
+file size and the chunking strategy, assuming ~4 bytes per token:
+  - OpenAI: its default strategy, 800-token chunks with 400 tokens of overlap.
+  - Gemini: the script sets the strategy itself, 400-token chunks with 40 tokens of overlap.
 """
 from __future__ import annotations
 
@@ -37,25 +41,135 @@ import logging
 import math
 import os
 import sys
+import time
 from typing import Any
 
 log = logging.getLogger("upload_to_vector_store")
 
-CHUNK_TOKENS = 800
+CHUNK_TOKENS = 800  # OpenAI default strategy
 CHUNK_OVERLAP_TOKENS = 400
+GEMINI_CHUNK_TOKENS = 400  # strategy this script asks Gemini for
+GEMINI_CHUNK_OVERLAP_TOKENS = 40
 BYTES_PER_TOKEN = 4
+GEMINI_POLL_SECONDS = 2
+GEMINI_MAX_WAIT_SECONDS = 600
 
 
-def estimate_chunks(size_bytes: int) -> int:
-    """Estimate how many chunks OpenAI creates for a file of `size_bytes` (default strategy)."""
+def detect_provider(api_key: str) -> str:
+    """"openai" for sk-... keys, "gemini" for AIza... keys."""
+    key = api_key.strip()
+    if key.startswith("sk-"):
+        return "openai"
+    if key.startswith("AIza"):
+        return "gemini"
+    raise ValueError('API_KEY is not a recognised key: expected an OpenAI key ("sk-...") or a Gemini key ("AIza...")')
+
+
+def estimate_chunks(size_bytes: int, chunk_tokens: int = CHUNK_TOKENS, overlap_tokens: int = CHUNK_OVERLAP_TOKENS) -> int:
+    """Estimate how many chunks a file of `size_bytes` is split into with the given strategy."""
     tokens = max(1, math.ceil(size_bytes / BYTES_PER_TOKEN))
-    if tokens <= CHUNK_TOKENS:
+    if tokens <= chunk_tokens:
         return 1
-    stride = CHUNK_TOKENS - CHUNK_OVERLAP_TOKENS
-    return 1 + math.ceil((tokens - CHUNK_TOKENS) / stride)
+    stride = chunk_tokens - overlap_tokens
+    return 1 + math.ceil((tokens - chunk_tokens) / stride)
 
 
-def upload_one(client: Any, vector_store_id: str, entry: dict) -> dict:
+class OpenAIStore:
+    """OpenAI Vector Store."""
+
+    def __init__(self, client: Any):
+        self.client = client
+
+    def create_store(self) -> str:
+        return self.client.vector_stores.create().id
+
+    def upload(self, store_id: str, path: str, name: str, attributes: dict | None) -> tuple[str, int, int]:
+        """Upload one file and wait until it is indexed. Returns (file id, bytes used, estimated chunks)."""
+        kwargs: dict[str, Any] = {"attributes": attributes} if attributes else {}
+        with open(path, "rb") as fh:
+            vs_file = self.client.vector_stores.files.upload_and_poll(
+                vector_store_id=store_id, file=(name, fh), **kwargs
+            )
+        if getattr(vs_file, "status", None) != "completed":
+            last_error = getattr(vs_file, "last_error", None)
+            message = getattr(last_error, "message", None) or f"status={vs_file.status}"
+            raise RuntimeError(f"vector store ingestion did not complete: {message}")
+        used = vs_file.usage_bytes
+        return vs_file.id, used, estimate_chunks(used or os.path.getsize(path))
+
+    def delete_previous(self, store_id: str, file_id: str) -> None:
+        """Remove the superseded version. Failure is only a warning: the new file is already live."""
+        try:
+            self.client.vector_stores.files.delete(file_id, vector_store_id=store_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not detach old file %s: %s", file_id, exc)
+        try:
+            self.client.files.delete(file_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not delete old file %s: %s", file_id, exc)
+        else:
+            log.info("replaced old file %s", file_id)
+
+
+class GeminiStore:
+    """Gemini File Search store. A file's id is the name of its document, e.g. fileSearchStores/x/documents/y."""
+
+    def __init__(self, client: Any, sleep: Any = time.sleep):
+        self.client = client
+        self.sleep = sleep
+
+    def create_store(self) -> str:
+        return self.client.file_search_stores.create().name
+
+    def upload(self, store_id: str, path: str, name: str, attributes: dict | None) -> tuple[str, int, int]:
+        config: dict[str, Any] = {
+            "display_name": name,
+            "chunking_config": {
+                "white_space_config": {
+                    "max_tokens_per_chunk": GEMINI_CHUNK_TOKENS,
+                    "max_overlap_tokens": GEMINI_CHUNK_OVERLAP_TOKENS,
+                }
+            },
+        }
+        if attributes:
+            config["custom_metadata"] = [{"key": k, "string_value": str(v)} for k, v in attributes.items()]
+        operation = self.client.file_search_stores.upload_to_file_search_store(
+            file=path, file_search_store_name=store_id, config=config
+        )
+        waited = 0
+        while not operation.done:
+            if waited >= GEMINI_MAX_WAIT_SECONDS:
+                raise RuntimeError(f"indexing did not finish within {GEMINI_MAX_WAIT_SECONDS}s")
+            self.sleep(GEMINI_POLL_SECONDS)
+            waited += GEMINI_POLL_SECONDS
+            operation = self.client.operations.get(operation)
+        if operation.error:
+            raise RuntimeError(f"file search ingestion failed: {operation.error}")
+        size = os.path.getsize(path)
+        return operation.response.document_name, size, estimate_chunks(size, GEMINI_CHUNK_TOKENS, GEMINI_CHUNK_OVERLAP_TOKENS)
+
+    def delete_previous(self, store_id: str, file_id: str) -> None:
+        """Remove the superseded version. Failure is only a warning: the new document is already live."""
+        try:
+            self.client.file_search_stores.documents.delete(name=file_id, config={"force": True})
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not delete old document %s: %s", file_id, exc)
+        else:
+            log.info("replaced old document %s", file_id)
+
+
+def make_store(api_key: str) -> Any:
+    """The store adapter for the provider this key belongs to (SDKs are imported lazily so tests run without them)."""
+    if detect_provider(api_key) == "openai":
+        from openai import OpenAI
+
+        return OpenAIStore(OpenAI(api_key=api_key))
+    from google import genai
+
+    return GeminiStore(genai.Client(api_key=api_key))
+
+
+def upload_one(store: Any, store_id: str, entry: dict) -> dict:
     path = entry["path"]
     name = entry.get("name") or os.path.basename(path)
     result: dict[str, Any] = {
@@ -68,28 +182,9 @@ def upload_one(client: Any, vector_store_id: str, entry: dict) -> dict:
         "error": None,
     }
     try:
-        kwargs: dict[str, Any] = {}
-        if entry.get("attributes"):
-            kwargs["attributes"] = entry["attributes"]
-        with open(path, "rb") as fh:
-            vs_file = client.vector_stores.files.upload_and_poll(
-                vector_store_id=vector_store_id, file=(name, fh), **kwargs
-            )
-        if getattr(vs_file, "status", None) != "completed":
-            last_error = getattr(vs_file, "last_error", None)
-            message = getattr(last_error, "message", None) or f"status={vs_file.status}"
-            raise RuntimeError(f"vector store ingestion did not complete: {message}")
-
-        result.update(
-            status="uploaded",
-            fileId=vs_file.id,
-            usageBytes=vs_file.usage_bytes,
-            estimatedChunks=estimate_chunks(vs_file.usage_bytes or os.path.getsize(path)),
-        )
-        log.info(
-            "uploaded %s -> %s (usage_bytes=%s, ~%s chunks)",
-            name, vs_file.id, result["usageBytes"], result["estimatedChunks"],
-        )
+        file_id, used, chunks = store.upload(store_id, path, name, entry.get("attributes"))
+        result.update(status="uploaded", fileId=file_id, usageBytes=used, estimatedChunks=chunks)
+        log.info("uploaded %s -> %s (usage_bytes=%s, ~%s chunks)", name, file_id, used, chunks)
     except Exception as exc:  # noqa: BLE001 - report per-file, keep going
         result["error"] = f"{type(exc).__name__}: {exc}"
         log.error("failed %s: %s", name, result["error"])
@@ -97,39 +192,25 @@ def upload_one(client: Any, vector_store_id: str, entry: dict) -> dict:
 
     old_id = entry.get("replaceFileId")
     if old_id and old_id != result["fileId"]:
-        _delete_previous(client, vector_store_id, old_id)
+        store.delete_previous(store_id, old_id)
     return result
 
 
-def _delete_previous(client: Any, vector_store_id: str, file_id: str) -> None:
-    """Remove the superseded version. Failure is only a warning: the new file is already live."""
-    try:
-        client.vector_stores.files.delete(file_id, vector_store_id=vector_store_id)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("could not detach old file %s: %s", file_id, exc)
-    try:
-        client.files.delete(file_id)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("could not delete old file %s: %s", file_id, exc)
-    else:
-        log.info("replaced old file %s", file_id)
-
-
-def ensure_vector_store(client: Any, vector_store_id: str | None) -> tuple[str, bool]:
-    """Return (id, created). Create a vector store only when no id was given."""
+def ensure_vector_store(store: Any, vector_store_id: str | None) -> tuple[str, bool]:
+    """Return (id, created). Create a store only when no id was given."""
     if vector_store_id:
         return vector_store_id, False
-    store = client.vector_stores.create()
-    log.info("created vector store %s", store.id)
-    return store.id, True
+    store_id = store.create_store()
+    log.info("created vector store %s", store_id)
+    return store_id, True
 
 
-def run(client: Any, payload: dict) -> dict:
+def run(store: Any, payload: dict) -> dict:
     files = payload.get("files")
     if not isinstance(files, list):
         raise ValueError("payload needs a 'files' list")
-    vector_store_id, created = ensure_vector_store(client, payload.get("vectorStoreId"))
-    results = [upload_one(client, vector_store_id, f) for f in files]
+    vector_store_id, created = ensure_vector_store(store, payload.get("vectorStoreId"))
+    results = [upload_one(store, vector_store_id, f) for f in files]
     failed = sum(1 for r in results if r["status"] != "uploaded")
     return {
         "vectorStoreId": vector_store_id,
@@ -159,10 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         log.error("API_KEY is not set")
         return 2
 
-    from openai import OpenAI  # imported lazily so tests can run without the package
-
     try:
-        output = run(OpenAI(api_key=api_key), payload)
+        output = run(make_store(api_key), payload)
     except ValueError as exc:
         log.error("%s", exc)
         return 2

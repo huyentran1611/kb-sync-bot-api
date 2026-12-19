@@ -91,7 +91,7 @@ describe('VectorStoreService', () => {
     it('lets the script create a vector store on the first run and saves its id', async () => {
       const results = await service().upload([file('a.md')]);
       expect(echoedId(results)).toBeNull();
-      expect(readFileSync(stateFile, 'utf8').trim()).toBe('vs_created'); // parent folder was created too
+      expect(JSON.parse(readFileSync(stateFile, 'utf8'))).toEqual({ provider: 'openai', id: 'vs_created' }); // parent folder was created too
     });
 
     it('reuses the saved id on the next run instead of creating another store', async () => {
@@ -103,7 +103,19 @@ describe('VectorStoreService', () => {
     it('uses an id written into the state file by hand', async () => {
       seedStore('vs_mine');
       expect(echoedId(await service().upload([file('a.md')]))).toBe('vs_mine');
-      expect(readFileSync(stateFile, 'utf8').trim()).toBe('vs_mine'); // not overwritten
+      expect(readFileSync(stateFile, 'utf8').trim()).toBe('vs_mine'); // not overwritten, still a bare id
+    });
+
+    it('saves which provider the store belongs to', async () => {
+      await service({ API_KEY: 'AIzaTest' }).upload([file('a.md')]);
+      expect(JSON.parse(readFileSync(stateFile, 'utf8'))).toEqual({ provider: 'gemini', id: 'vs_created' });
+    });
+
+    it('does not reuse a store saved for the other provider after the key is swapped', async () => {
+      await service().upload([file('a.md')]); // OpenAI key creates and saves a store
+      const results = await service({ API_KEY: 'AIzaTest' }).upload([file('b.md')]);
+      expect(echoedId(results)).toBeNull(); // the script is asked to create a new one
+      expect(JSON.parse(readFileSync(stateFile, 'utf8')).provider).toBe('gemini');
     });
 
     it('does not rewrite the state file when a store already exists', async () => {
@@ -124,6 +136,22 @@ describe('VectorStoreService', () => {
       writeFileSync(join(dir, 'nested'), 'not a folder');
       const results = await service().upload([file('a.md')]);
       expect(results[0].status).toBe('uploaded');
+    });
+  });
+
+  describe('currentVectorStoreId', () => {
+    it('is undefined before the first upload and the saved id afterwards', async () => {
+      rmSync(join(dir, 'nested'), { recursive: true, force: true });
+      const svc = service();
+      expect(await svc.currentVectorStoreId()).toBeUndefined();
+      await svc.upload([file('a.md')]);
+      expect(await svc.currentVectorStoreId()).toBe('vs_created');
+    });
+
+    it('is undefined for a store that belongs to the other provider', async () => {
+      writeFileSync(stateFile, JSON.stringify({ provider: 'gemini', id: 'fileSearchStores/x' }));
+      expect(await service().currentVectorStoreId()).toBeUndefined();
+      expect(await service({ API_KEY: 'AIzaTest' }).currentVectorStoreId()).toBe('fileSearchStores/x');
     });
   });
 });

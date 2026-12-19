@@ -27,6 +27,10 @@ export function testEnv(overrides: Record<string, string> = {}): Record<string, 
     ARTICLES_STORAGE_PATH: './storage/articles',
     SYNC_STALE_JOB_MS: '7200000',
     DASHBOARD_RECENT_SYNCS: '5',
+    CHAT_MODEL: 'gpt-test',
+    CHAT_SEARCH_RESULTS: '5',
+    CHAT_HISTORY_LIMIT: '10',
+    CHAT_CONVERSATIONS_LIMIT: '50',
     ...overrides,
   };
 }

@@ -4,11 +4,12 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Env } from '../../config/env.js';
+import { detectProvider, type AiProvider } from '../ai/provider.js';
 
 export interface UploadFile {
   /** Absolute path of the Markdown file. */
   path: string;
-  /** File name stored in OpenAI (shown in citations), e.g. "add-youtube-video.md". */
+  /** File name stored at the provider (shown in citations), e.g. "add-youtube-video.md". */
   name: string;
   /** Previous version to delete once the new one is live. */
   replaceFileId?: string | null;
@@ -31,7 +32,23 @@ interface ScriptOutput {
   results: UploadResult[];
 }
 
-/** Uploads Markdown files to the OpenAI Vector Store by running scripts/upload_to_vector_store.py. */
+interface SavedStore {
+  provider: AiProvider;
+  id: string;
+}
+
+/** The state file holds {"provider","id"}; an id written by hand (no JSON) is taken to belong to the current provider. */
+function parseState(raw: string, current: AiProvider): SavedStore {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SavedStore>;
+    if (parsed && typeof parsed.id === 'string' && (parsed.provider === 'openai' || parsed.provider === 'gemini')) return { provider: parsed.provider, id: parsed.id };
+  } catch {
+    // not JSON: fall through to the bare id
+  }
+  return { provider: current, id: raw };
+}
+
+/** Uploads Markdown files to the provider's vector store (OpenAI) or file search store (Gemini) by running scripts/upload_to_vector_store.py. */
 @Injectable()
 export class VectorStoreService {
   private readonly logger = new Logger(VectorStoreService.name);
@@ -41,7 +58,7 @@ export class VectorStoreService {
   async upload(files: UploadFile[]): Promise<UploadResult[]> {
     if (files.length === 0) return [];
 
-    const vectorStoreId = await this.knownVectorStoreId();
+    const vectorStoreId = await this.currentVectorStoreId();
     const stdout = await this.runScript(JSON.stringify({ vectorStoreId, files }));
 
     let parsed: ScriptOutput;
@@ -57,14 +74,22 @@ export class VectorStoreService {
     return parsed.results;
   }
 
-  /** The id saved when the vector store was created on an earlier run, or none on the very first run. */
-  private async knownVectorStoreId(): Promise<string | undefined> {
+  /**
+   * The id saved when the store was created on an earlier run, or undefined before the first upload.
+   * A store saved for the other provider (the API key was swapped) is not usable, so it counts as missing.
+   */
+  async currentVectorStoreId(): Promise<string | undefined> {
+    let raw: string;
     try {
-      return (await readFile(this.stateFile(), 'utf8')).trim() || undefined;
+      raw = (await readFile(this.stateFile(), 'utf8')).trim();
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw err;
     }
+    if (!raw) return undefined;
+    const provider = detectProvider(this.config.get('API_KEY', { infer: true }));
+    const saved = parseState(raw, provider);
+    return saved.provider === provider ? saved.id : undefined;
   }
 
   /** Keep the id of a vector store created by the script, so later runs reuse it instead of creating another. */
@@ -72,8 +97,9 @@ export class VectorStoreService {
     const file = this.stateFile();
     try {
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, `${id}\n`, 'utf8');
-      this.logger.log(`Created vector store ${id}; saved to ${file} and reused from now on. To use another vector store, replace the id in that file.`);
+      const provider = detectProvider(this.config.get('API_KEY', { infer: true }));
+      await writeFile(file, `${JSON.stringify({ provider, id })}\n`, 'utf8');
+      this.logger.log(`Created vector store ${id}; saved to ${file} and reused from now on. To use another store, replace the id in that file.`);
     } catch (err) {
       // the files are already uploaded, so do not fail the run; make the id impossible to miss instead
       this.logger.error(`Created vector store ${id} but could not save it to ${file} (${String(err)}). Write the id into that file or the next run will create another vector store.`);

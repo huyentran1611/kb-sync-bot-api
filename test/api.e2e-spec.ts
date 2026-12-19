@@ -10,6 +10,8 @@ import './support/quiet-logs.js';
 import { configureApp } from '../src/app.setup.js';
 import { HealthController } from '../src/common/health.controller.js';
 import { validateEnv } from '../src/config/env.js';
+import { ChatModule } from '../src/modules/chat/chat.module.js';
+import { AiService, type AskResult } from '../src/modules/chat/ai.service.js';
 import { ArticlesModule } from '../src/modules/articles/articles.module.js';
 import { DashboardModule } from '../src/modules/dashboard/dashboard.module.js';
 import { ScraperService, type ScrapedArticle } from '../src/modules/scraper/scraper.service.js';
@@ -33,6 +35,7 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
   let crawl: ScrapedArticle[];
   let gate: Promise<void> | null;
   let fileCounter: number;
+  const ask = vi.fn<() => Promise<AskResult>>();
   const http = () => request(app.getHttpServer());
 
   async function waitForIdle() {
@@ -49,6 +52,7 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
     crawl = [article(1), article(2), article(3)];
     gate = null;
     fileCounter = 0;
+    ask.mockReset();
 
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -63,6 +67,7 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
         }),
         ArticlesModule,
         SyncModule,
+        ChatModule,
         DashboardModule,
       ],
       controllers: [HealthController],
@@ -79,6 +84,8 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
         upload: async (files: UploadFile[]) =>
           files.map((f) => ({ path: f.path, name: f.name, status: 'uploaded', fileId: `file-${++fileCounter}`, usageBytes: 10, estimatedChunks: 1, error: null })),
       })
+      .overrideProvider(AiService)
+      .useValue({ ask })
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -178,6 +185,57 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
       );
       await http().get(`${API}/articles/00000000-0000-4000-8000-000000000000`).expect(404);
       await http().get(`${API}/articles/not-a-uuid`).expect(400);
+    });
+  });
+
+  describe('chat', () => {
+    beforeEach(async () => {
+      await http().post(`${API}/sync/trigger`).expect(202);
+      await waitForIdle();
+    });
+
+    it('POST /chat/messages answers with citations, then continues the conversation', async () => {
+      ask.mockResolvedValueOnce({ text: 'Open Files > Apps > YouTube.', citations: [{ fileId: 'file-1', filename: 'add-youtube-video.md' }] });
+      const first = await http().post(`${API}/chat/messages`).send({ conversationId: null, message: '  How do I add a YouTube video?  ' }).expect(200);
+      expect(first.body).toEqual({
+        conversationId: expect.any(String),
+        answer: 'Open Files > Apps > YouTube.',
+        sources: [{ title: 'Add YouTube Video', url: 'https://support.optisigns.com/hc/en-us/articles/1' }],
+      });
+      expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'How do I add a YouTube video?', history: [] }));
+
+      ask.mockResolvedValueOnce({ text: 'Yes.', citations: [] });
+      const second = await http().post(`${API}/chat/messages`).send({ conversationId: first.body.conversationId, message: 'Is it free?' }).expect(200);
+      expect(second.body.conversationId).toBe(first.body.conversationId);
+      expect(second.body.sources).toEqual([]);
+
+      const conv = await http().get(`${API}/chat/conversations/${first.body.conversationId}`).expect(200);
+      expect(conv.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+
+      const list = await http().get(`${API}/chat/conversations`).expect(200);
+      expect(list.body).toEqual([expect.objectContaining({ id: first.body.conversationId, preview: 'How do I add a YouTube video?' })]);
+    });
+
+    it('validates the request body', async () => {
+      await http().post(`${API}/chat/messages`).send({ message: '' }).expect(400);
+      await http().post(`${API}/chat/messages`).send({ message: '   ' }).expect(400);
+      await http().post(`${API}/chat/messages`).send({}).expect(400);
+      await http().post(`${API}/chat/messages`).send({ message: 'x'.repeat(4001) }).expect(400);
+      await http().post(`${API}/chat/messages`).send({ conversationId: 'nope', message: 'hi' }).expect(400);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it('404s for an unknown conversation', async () => {
+      await http().post(`${API}/chat/messages`).send({ conversationId: '00000000-0000-4000-8000-000000000000', message: 'hi' }).expect(404);
+      await http().get(`${API}/chat/conversations/00000000-0000-4000-8000-000000000000`).expect(404);
+      await http().get(`${API}/chat/conversations/xyz`).expect(400);
+    });
+
+    it('surfaces upstream failures as an error status without leaking details', async () => {
+      const { BadGatewayException } = await import('@nestjs/common');
+      ask.mockRejectedValue(new BadGatewayException('The assistant could not answer right now. Please try again.'));
+      const res = await http().post(`${API}/chat/messages`).send({ message: 'hi' }).expect(502);
+      expect(JSON.stringify(res.body)).not.toMatch(/sk-/);
     });
   });
 
