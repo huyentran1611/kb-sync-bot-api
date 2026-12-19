@@ -46,6 +46,12 @@ export const envSchema = z
     /** Kill the script when a single run takes longer than this. */
     UPLOAD_TIMEOUT_MS: z.coerce.number().int().positive(),
 
+    // Sync
+    /** Folder where the Markdown files are written (one `<slug>.md` per article). */
+    ARTICLES_STORAGE_PATH: z.string().min(1),
+    /** A job still "running" after this long is assumed dead (crashed process) and is marked as failed. */
+    SYNC_STALE_JOB_MS: z.coerce.number().int().positive(),
+
     DATABASE_SSL: bool,
     /** Let TypeORM create/alter tables from the entities (no migrations yet). */
     DATABASE_SYNCHRONIZE: bool,
