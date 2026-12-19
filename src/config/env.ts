@@ -1,3 +1,4 @@
+import { CronTime } from 'cron';
 import { z } from 'zod';
 import { detectProvider } from '../modules/ai/provider.js';
 
@@ -10,13 +11,23 @@ function isRecognisedKey(key: string): boolean {
   }
 }
 
+const cronExpression = z.string().min(1).refine((v) => CronTime.validateCronExpression(v).valid, 'must be a valid cron expression');
+const timeZone = z.string().min(1).refine((v) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: v });
+    return true;
+  } catch {
+    return false;
+  }
+}, 'must be an IANA time zone such as UTC or Asia/Ho_Chi_Minh');
+
 /** Strictly "true" or "false" — anything else is an error, nothing is assumed. */
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 
 /** Connection settings that are only required when DATABASE_URL is not set. */
 const DISCRETE_DATABASE_VARS = ['DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_USER', 'DATABASE_PASSWORD', 'DATABASE_NAME'] as const;
 
-// No defaults on purpose: every value must come from .env (see .env.sample).
+// No defaults on purpose: every value must come from .env (see .env.example).
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']),
@@ -31,6 +42,14 @@ export const envSchema = z
     DATABASE_USER: z.string().min(1).optional(),
     DATABASE_PASSWORD: z.string().min(1).optional(),
     DATABASE_NAME: z.string().min(1).optional(),
+    // Daily sync inside the app. The one-shot job (`npm run sync`) never reads these.
+    /** Run the sync on a schedule while the app is up. Keep false when the platform's cron runs `npm run sync`. */
+    SCRAPER_CRON_ENABLED: bool,
+    /** Cron expression of the daily sync, e.g. "0 0 * * *". */
+    SCRAPER_DAILY_CRON: cronExpression,
+    /** Time zone the cron expression is read in. */
+    SCRAPER_TIMEZONE: timeZone,
+
     // Scraper (Zendesk Help Center API)
     SCRAPER_BASE_URL: z.url(),
     SCRAPER_LOCALE: z.string().min(1),
