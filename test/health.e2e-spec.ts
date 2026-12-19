@@ -2,7 +2,6 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { createTestDataSource } from './support/test-db.js';
 
@@ -30,7 +29,14 @@ describe('GET /api/v1/health (e2e)', () => {
       SCRAPER_RETRY_BASE_MS: '1',
       SCRAPER_TIMEOUT_MS: '1000',
       SCRAPER_USER_AGENT: 'TestBot/1.0',
+      API_KEY: 'sk-test',
+      VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
+      PYTHON_BIN: 'python3',
+      UPLOAD_SCRIPT_PATH: './scripts/upload_to_vector_store.py',
+      UPLOAD_TIMEOUT_MS: '1000',
     });
+    // AppModule reads the environment when it is imported, so import it only after the values above are set
+    const { AppModule } = await import('../src/app.module.js');
     // swap the real Postgres connection for an in-memory one
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DataSource)

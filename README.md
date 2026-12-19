@@ -3,10 +3,9 @@
 NestJS + TypeScript API: scraper, Markdown conversion, OpenAI Vector Store sync (Python upload script), chat, sync history and dashboard stats. Base URL: `/api/v1`.
 
 ## Setup
-1. `cp .env.sample .env` and fill in `OPENAI_API_KEY`, `OPENAI_VECTOR_STORE_ID`, DB password.
-2. `npm install` (tooling is already configured: ESLint + Git hooks).
-3. Add NestJS and `src/modules/*`.
-4. `docker compose up -d postgres` then `npm run start:dev`.
+1. `cp .env.sample .env` and fill in `API_KEY` (your OpenAI key) and the DB password. On Windows also set `PYTHON_BIN=python`. The first upload creates a vector store, logs its id and saves it in `VECTOR_STORE_STATE_FILE`; later runs reuse it.
+2. `npm install` (ESLint + Git hooks are already configured).
+3. `docker compose up -d postgres`, then `npm run start:dev`.
 
 ## One-shot sync
 `docker compose run --rm backend npm run sync` (exits 0 on success).
