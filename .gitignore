@@ -12,9 +12,6 @@ __pycache__/
 # keep the folder, ignore generated articles if you prefer:
 # storage/articles/*.md
 
-# lockfile
-package-lock.json
-
 # id of the vector store created automatically (see VECTOR_STORE_STATE_FILE)
 storage/vector-store-id
 

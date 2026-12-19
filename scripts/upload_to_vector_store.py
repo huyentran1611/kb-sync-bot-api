@@ -13,14 +13,16 @@ Input (JSON on stdin, or --manifest FILE):
          "name": "add-youtube-video.md",        # filename stored at the provider (shown in citations)
          "replaceFileId": "file-abc",           # optional: previous version to delete after success
          "attributes": {"url": "...", "title": "..."}}   # optional file attributes
-      ]
+      ],
+      "deleteFileIds": ["file-old"]           # optional: files to remove from the store (articles that no longer exist)
     }
 
 Output (JSON on stdout, one object; logs go to stderr):
     {"vectorStoreId": "...", "vectorStoreCreated": true|false,
      "results": [{"path", "name", "status": "uploaded"|"failed", "fileId", "usageBytes",
                   "estimatedChunks", "error"}],
-     "uploaded": N, "failed": N}
+     "uploaded": N, "failed": N,
+     "removed": [{"fileId", "status": "removed"|"failed", "error"}]}   # only for deleteFileIds
 
 Exit code is 0 when the script ran (inspect `failed`), 2 on invalid input / missing config.
 API_KEY (an OpenAI or a Gemini key) must be set in the environment.
@@ -97,6 +99,14 @@ class OpenAIStore:
         used = vs_file.usage_bytes
         return vs_file.id, used, estimate_chunks(used or os.path.getsize(path))
 
+    def remove(self, store_id: str, file_id: str) -> None:
+        """Take a file out of the vector store (raises on failure), then delete the file itself (best effort)."""
+        self.client.vector_stores.files.delete(file_id, vector_store_id=store_id)
+        try:
+            self.client.files.delete(file_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("removed %s from the vector store but could not delete the file: %s", file_id, exc)
+
     def delete_previous(self, store_id: str, file_id: str) -> None:
         """Remove the superseded version. Failure is only a warning: the new file is already live."""
         try:
@@ -147,6 +157,10 @@ class GeminiStore:
             raise RuntimeError(f"file search ingestion failed: {operation.error}")
         size = os.path.getsize(path)
         return operation.response.document_name, size, estimate_chunks(size, GEMINI_CHUNK_TOKENS, GEMINI_CHUNK_OVERLAP_TOKENS)
+
+    def remove(self, store_id: str, file_id: str) -> None:
+        """Delete the document from the file search store (raises on failure)."""
+        self.client.file_search_stores.documents.delete(name=file_id, config={"force": True})
 
     def delete_previous(self, store_id: str, file_id: str) -> None:
         """Remove the superseded version. Failure is only a warning: the new document is already live."""
@@ -205,20 +219,40 @@ def ensure_vector_store(store: Any, vector_store_id: str | None) -> tuple[str, b
     return store_id, True
 
 
+def remove_files(store: Any, store_id: str, file_ids: list) -> list:
+    """Remove each file; one failure is reported and does not stop the others."""
+    results = []
+    for file_id in file_ids:
+        try:
+            store.remove(store_id, file_id)
+            results.append({"fileId": file_id, "status": "removed", "error": None})
+            log.info("removed %s", file_id)
+        except Exception as exc:  # noqa: BLE001
+            results.append({"fileId": file_id, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
+            log.error("could not remove %s: %s", file_id, exc)
+    return results
+
+
 def run(store: Any, payload: dict) -> dict:
     files = payload.get("files")
     if not isinstance(files, list):
         raise ValueError("payload needs a 'files' list")
+    delete_ids = payload.get("deleteFileIds") or []
+    if not isinstance(delete_ids, list):
+        raise ValueError("'deleteFileIds' must be a list")
     vector_store_id, created = ensure_vector_store(store, payload.get("vectorStoreId"))
     results = [upload_one(store, vector_store_id, f) for f in files]
     failed = sum(1 for r in results if r["status"] != "uploaded")
-    return {
+    output = {
         "vectorStoreId": vector_store_id,
         "vectorStoreCreated": created,
         "results": results,
         "uploaded": len(results) - failed,
         "failed": failed,
     }
+    if delete_ids:
+        output["removed"] = remove_files(store, vector_store_id, delete_ids)
+    return output
 
 
 def main(argv: list[str] | None = None) -> int:

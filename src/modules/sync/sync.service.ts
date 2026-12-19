@@ -1,9 +1,9 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { slugify } from '../../common/slug.util.js';
 import type { Env } from '../../config/env.js';
 import { Article, ArticleStatus } from '../articles/article.entity.js';
@@ -44,9 +44,12 @@ export class SyncService {
 
   /** Crawl + convert + classify + write Markdown files. No uploads, no database writes. */
   async dryRun(): Promise<SyncSummary> {
-    const prepared = await this.prepare();
+    const { prepared, scrapedIds } = await this.prepare();
     const summary = this.summarize(prepared);
-    this.logger.log(`Dry run: ${this.formatSummary(summary)} (nothing uploaded)`);
+    if (this.config.get('SYNC_REMOVE_DELETED', { infer: true }) && scrapedIds.length > 0) {
+      summary.removed = (await this.findGone(scrapedIds)).length;
+    }
+    this.logger.log(`Dry run: ${this.formatSummary(summary)} (nothing uploaded or removed)`);
     return summary;
   }
 
@@ -77,10 +80,10 @@ export class SyncService {
   private async execute(job: SyncJob): Promise<SyncJob> {
     this.logger.log(`Job ${job.id} started (${job.trigger})`);
     const errors: string[] = [];
-    const summary: SyncSummary = { total: 0, added: 0, updated: 0, skipped: 0, failed: 0 };
+    const summary: SyncSummary = { total: 0, added: 0, updated: 0, skipped: 0, removed: 0, failed: 0 };
 
     try {
-      const prepared = await this.prepare(errors);
+      const { prepared, scrapedIds } = await this.prepare(errors);
       summary.total = prepared.length + errors.length;
 
       const toUpload = prepared.filter((p) => p.action !== ArticleStatus.Unchanged);
@@ -91,6 +94,7 @@ export class SyncService {
       if (toUpload.length > 0) {
         await this.uploadAndPersist(toUpload, summary, errors);
       }
+      await this.removeGone(scrapedIds, summary, errors);
     } catch (err) {
       errors.push(err instanceof Error ? err.message : String(err));
       this.logger.error(`Job ${job.id} aborted: ${errors[errors.length - 1]}`);
@@ -100,6 +104,7 @@ export class SyncService {
     job.addedCount = summary.added;
     job.updatedCount = summary.updated;
     job.skippedCount = summary.skipped;
+    job.removedCount = summary.removed;
     job.status = errors.length > 0 ? SyncStatus.Failed : SyncStatus.Success;
     job.errorMessage = errors.length > 0 ? errors.join('\n').slice(0, MAX_ERROR_LENGTH) : null;
     job.completedAt = new Date();
@@ -110,7 +115,7 @@ export class SyncService {
   }
 
   /** Scrape, convert, write the Markdown files and decide new/updated/unchanged for each article. */
-  private async prepare(errors: string[] = []): Promise<PreparedArticle[]> {
+  private async prepare(errors: string[] = []): Promise<{ prepared: PreparedArticle[]; scrapedIds: string[] }> {
     const scraped = await this.scraper.fetchArticles();
     const storage = resolve(this.config.get('ARTICLES_STORAGE_PATH', { infer: true }));
     await mkdir(storage, { recursive: true });
@@ -141,7 +146,7 @@ export class SyncService {
       }
     }
     this.logger.log(`Prepared ${prepared.length}/${scraped.length} articles in ${storage}`);
-    return prepared;
+    return { prepared, scrapedIds: scraped.map((s) => s.externalId) };
   }
 
   private allocateSlug(title: string, externalId: string, used: Map<string, string>): string {
@@ -205,6 +210,41 @@ export class SyncService {
     }
   }
 
+  /** Stored articles that the crawl did not return. Only meaningful after a full crawl (SCRAPER_MAX_ARTICLES=0). */
+  private findGone(scrapedIds: string[]): Promise<Article[]> {
+    return this.articles.find({ where: { externalId: Not(In(scrapedIds)) } });
+  }
+
+  /**
+   * Delete the articles that are gone from the support site: out of the vector store first (so the bot stops
+   * citing them), then their Markdown file and database row. A failed removal keeps the row and is retried next run.
+   * An empty crawl removes nothing: it is far more likely a site hiccup than every article being deleted.
+   */
+  private async removeGone(scrapedIds: string[], summary: SyncSummary, errors: string[]): Promise<void> {
+    if (!this.config.get('SYNC_REMOVE_DELETED', { infer: true })) return;
+    if (scrapedIds.length === 0) {
+      this.logger.warn('The crawl returned no articles; not removing anything');
+      return;
+    }
+    const gone = await this.findGone(scrapedIds);
+    if (gone.length === 0) return;
+
+    const results = await this.vectorStore.remove(gone.map((a) => a.vectorFileId).filter((id): id is string => !!id));
+    const failed = new Map(results.filter((r) => r.status !== 'removed').map((r) => [r.fileId, r.error]));
+    const storage = resolve(this.config.get('ARTICLES_STORAGE_PATH', { infer: true }));
+
+    for (const article of gone) {
+      if (article.vectorFileId && failed.has(article.vectorFileId)) {
+        errors.push(`${article.url}: could not be removed from the vector store (${failed.get(article.vectorFileId)})`);
+        continue;
+      }
+      await rm(join(storage, article.markdownPath), { force: true });
+      await this.articles.remove(article);
+      this.logger.log(`Removed ${article.markdownPath} (no longer on the support site)`);
+      summary.removed++;
+    }
+  }
+
   private summarize(prepared: PreparedArticle[]): SyncSummary {
     const count = (a: ArticleStatus) => prepared.filter((p) => p.action === a).length;
     return {
@@ -212,12 +252,13 @@ export class SyncService {
       added: count(ArticleStatus.New),
       updated: count(ArticleStatus.Updated),
       skipped: count(ArticleStatus.Unchanged),
+      removed: 0,
       failed: 0,
     };
   }
 
   private formatSummary(s: SyncSummary): string {
-    return `total=${s.total} added=${s.added} updated=${s.updated} skipped=${s.skipped}${s.failed ? ` failed=${s.failed}` : ''}`;
+    return `total=${s.total} added=${s.added} updated=${s.updated} skipped=${s.skipped}${s.removed ? ` removed=${s.removed}` : ''}${s.failed ? ` failed=${s.failed}` : ''}`;
   }
 }
 

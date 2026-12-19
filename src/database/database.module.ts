@@ -18,6 +18,7 @@ import { buildDatabaseOptions } from './database.options.js';
           DATABASE_NAME: config.get('DATABASE_NAME', { infer: true }),
           DATABASE_SSL: config.get('DATABASE_SSL', { infer: true }),
           DATABASE_SYNCHRONIZE: config.get('DATABASE_SYNCHRONIZE', { infer: true }),
+          DATABASE_MIGRATIONS_RUN: config.get('DATABASE_MIGRATIONS_RUN', { infer: true }),
         }),
     }),
   ],

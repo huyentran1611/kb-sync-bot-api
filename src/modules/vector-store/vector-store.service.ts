@@ -26,10 +26,17 @@ export interface UploadResult {
   error: string | null;
 }
 
+export interface RemoveResult {
+  fileId: string;
+  status: 'removed' | 'failed';
+  error: string | null;
+}
+
 interface ScriptOutput {
   vectorStoreId?: string;
   vectorStoreCreated?: boolean;
   results: UploadResult[];
+  removed?: RemoveResult[];
 }
 
 interface SavedStore {
@@ -59,8 +66,27 @@ export class VectorStoreService {
     if (files.length === 0) return [];
 
     const vectorStoreId = await this.currentVectorStoreId();
-    const stdout = await this.runScript(JSON.stringify({ vectorStoreId, files }));
+    const parsed = await this.callScript({ vectorStoreId, files });
+    if (parsed.vectorStoreCreated && parsed.vectorStoreId) await this.rememberVectorStoreId(parsed.vectorStoreId);
+    return parsed.results;
+  }
 
+  /**
+   * Take files out of the store (articles that no longer exist on the support site).
+   * One entry per id, in order; with no store yet there is nothing to remove, so every id counts as removed.
+   */
+  async remove(fileIds: string[]): Promise<RemoveResult[]> {
+    if (fileIds.length === 0) return [];
+    const vectorStoreId = await this.currentVectorStoreId();
+    if (!vectorStoreId) return fileIds.map((fileId) => ({ fileId, status: 'removed' as const, error: null }));
+
+    const parsed = await this.callScript({ vectorStoreId, files: [], deleteFileIds: fileIds });
+    const byId = new Map((parsed.removed ?? []).map((r) => [r.fileId, r]));
+    return fileIds.map((fileId) => byId.get(fileId) ?? { fileId, status: 'failed' as const, error: 'the upload script did not report this file' });
+  }
+
+  private async callScript(payload: Record<string, unknown>): Promise<ScriptOutput> {
+    const stdout = await this.runScript(JSON.stringify(payload));
     let parsed: ScriptOutput;
     try {
       parsed = JSON.parse(stdout) as ScriptOutput;
@@ -70,8 +96,7 @@ export class VectorStoreService {
     if (!Array.isArray(parsed.results)) {
       throw new Error('Upload script returned no results');
     }
-    if (parsed.vectorStoreCreated && parsed.vectorStoreId) await this.rememberVectorStoreId(parsed.vectorStoreId);
-    return parsed.results;
+    return parsed;
   }
 
   /**

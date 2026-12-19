@@ -11,6 +11,7 @@ const valid: Record<string, string> = {
   DATABASE_NAME: 'appdb',
   DATABASE_SSL: 'false',
   DATABASE_SYNCHRONIZE: 'true',
+  DATABASE_MIGRATIONS_RUN: 'false',
   SCRAPER_BASE_URL: 'https://support.example.com',
   SCRAPER_LOCALE: 'en-us',
   SCRAPER_MAX_ARTICLES: '50',
@@ -34,6 +35,10 @@ const valid: Record<string, string> = {
   CHAT_SEARCH_RESULTS: '5',
   CHAT_HISTORY_LIMIT: '10',
   CHAT_CONVERSATIONS_LIMIT: '50',
+  CHAT_RATE_LIMIT_MAX: '20',
+  CHAT_RATE_LIMIT_WINDOW_MS: '60000',
+  ADMIN_API_TOKEN: 'test-admin-token-1234',
+  SYNC_REMOVE_DELETED: 'false',
 };
 const REQUIRED = Object.keys(valid);
 
@@ -50,6 +55,7 @@ describe('validateEnv', () => {
       DATABASE_NAME: 'appdb',
       DATABASE_SSL: false,
       DATABASE_SYNCHRONIZE: true,
+      DATABASE_MIGRATIONS_RUN: false,
       SCRAPER_BASE_URL: 'https://support.example.com',
       SCRAPER_LOCALE: 'en-us',
       SCRAPER_MAX_ARTICLES: 50,
@@ -73,6 +79,10 @@ describe('validateEnv', () => {
       CHAT_SEARCH_RESULTS: 5,
       CHAT_HISTORY_LIMIT: 10,
       CHAT_CONVERSATIONS_LIMIT: 50,
+      CHAT_RATE_LIMIT_MAX: 20,
+      CHAT_RATE_LIMIT_WINDOW_MS: 60000,
+      ADMIN_API_TOKEN: 'test-admin-token-1234',
+      SYNC_REMOVE_DELETED: false,
     });
   });
 
@@ -159,6 +169,35 @@ describe('validateEnv', () => {
       expect(() => validateEnv({ ...valid, SCRAPER_DAILY_CRON: 'every day' })).toThrow(/SCRAPER_DAILY_CRON: must be a valid cron expression/);
       expect(() => validateEnv({ ...valid, SCRAPER_TIMEZONE: 'Mars/Base' })).toThrow(/SCRAPER_TIMEZONE: must be an IANA time zone/);
       expect(() => validateEnv({ ...valid, SCRAPER_CRON_ENABLED: 'yes' })).toThrow(/SCRAPER_CRON_ENABLED/);
+    });
+  });
+
+  describe('admin, rate limit, migrations and removal settings', () => {
+    it('names the missing variables', () => {
+      const { ADMIN_API_TOKEN, CHAT_RATE_LIMIT_MAX, CHAT_RATE_LIMIT_WINDOW_MS, DATABASE_MIGRATIONS_RUN, SYNC_REMOVE_DELETED, ...rest } = valid;
+      void [ADMIN_API_TOKEN, CHAT_RATE_LIMIT_MAX, CHAT_RATE_LIMIT_WINDOW_MS, DATABASE_MIGRATIONS_RUN, SYNC_REMOVE_DELETED];
+      expect(() => validateEnv(rest)).toThrow(
+        /DATABASE_MIGRATIONS_RUN: is required; ADMIN_API_TOKEN: is required; CHAT_RATE_LIMIT_MAX: is required; CHAT_RATE_LIMIT_WINDOW_MS: is required; SYNC_REMOVE_DELETED: is required/,
+      );
+    });
+
+    it('needs an admin token of at least 16 characters', () => {
+      expect(() => validateEnv({ ...valid, ADMIN_API_TOKEN: 'short' })).toThrow(/ADMIN_API_TOKEN/);
+    });
+
+    it('needs a positive rate limit and window', () => {
+      expect(() => validateEnv({ ...valid, CHAT_RATE_LIMIT_MAX: '0' })).toThrow(/CHAT_RATE_LIMIT_MAX/);
+      expect(() => validateEnv({ ...valid, CHAT_RATE_LIMIT_WINDOW_MS: '0' })).toThrow(/CHAT_RATE_LIMIT_WINDOW_MS/);
+    });
+
+    it('does not allow DATABASE_SYNCHRONIZE and DATABASE_MIGRATIONS_RUN together', () => {
+      expect(() => validateEnv({ ...valid, DATABASE_SYNCHRONIZE: 'true', DATABASE_MIGRATIONS_RUN: 'true' })).toThrow(/DATABASE_MIGRATIONS_RUN: cannot be true together/);
+      expect(validateEnv({ ...valid, DATABASE_SYNCHRONIZE: 'false', DATABASE_MIGRATIONS_RUN: 'true' }).DATABASE_MIGRATIONS_RUN).toBe(true);
+    });
+
+    it('only removes deleted articles after a full crawl (SCRAPER_MAX_ARTICLES=0)', () => {
+      expect(() => validateEnv({ ...valid, SYNC_REMOVE_DELETED: 'true', SCRAPER_MAX_ARTICLES: '50' })).toThrow(/SYNC_REMOVE_DELETED: needs SCRAPER_MAX_ARTICLES=0/);
+      expect(validateEnv({ ...valid, SYNC_REMOVE_DELETED: 'true', SCRAPER_MAX_ARTICLES: '0' }).SYNC_REMOVE_DELETED).toBe(true);
     });
   });
 

@@ -1,6 +1,7 @@
 import type { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import type { Env } from '../config/env.js';
 import { ENTITIES } from './entities.js';
+import { MIGRATIONS } from './migrations/index.js';
 
 export type DatabaseEnv = Pick<
   Env,
@@ -12,6 +13,7 @@ export type DatabaseEnv = Pick<
   | 'DATABASE_NAME'
   | 'DATABASE_SSL'
   | 'DATABASE_SYNCHRONIZE'
+  | 'DATABASE_MIGRATIONS_RUN'
 >;
 
 /** TypeORM options from validated env. DATABASE_URL, when present, wins over the discrete settings. */
@@ -21,6 +23,8 @@ export function buildDatabaseOptions(env: DatabaseEnv): TypeOrmModuleOptions {
     entities: ENTITIES,
     ssl: env.DATABASE_SSL,
     synchronize: env.DATABASE_SYNCHRONIZE,
+    migrations: MIGRATIONS,
+    migrationsRun: env.DATABASE_MIGRATIONS_RUN,
   };
 
   if (env.DATABASE_URL) return { ...common, url: env.DATABASE_URL };
