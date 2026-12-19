@@ -32,9 +32,9 @@ Example last line of a run: `Job finished: total=50 added=50 updated=0 skipped=0
 
 Gemini File Search store `optibot-docs` (filled by the job) + the brief's system prompt, verbatim in [src/modules/chat/prompts.ts](src/modules/chat/prompts.ts). Answer to "How do I add a YouTube video?" in the chat UI of this project, with the cited `Article URL:`:
 
-![Sample answer with cited article URL](images/chat-youtube.png)
+![Sample answer with cited article URL](assets/chat-youtube.png)
 
-More screenshots: [dashboard](images/dashboard.png), [articles](images/articles.png).
+More screenshots: [dashboard](assets/dashboard.png), [articles](assets/articles.png).
 
 ## Daily job and logs
 
