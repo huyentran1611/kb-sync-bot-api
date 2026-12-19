@@ -1,0 +1,25 @@
+# NestJS API only (same as `docker build --target api .` of the main Dockerfile).
+# Platforms that cannot pick a build target (Railway) point at this file instead:
+#   RAILWAY_DOCKERFILE_PATH=Dockerfile.api
+
+# ---- build ----
+FROM node:22-alpine AS api-build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+# ---- runtime (Node + Python for the upload script) ----
+FROM node:22-alpine AS api
+WORKDIR /app
+ENV NODE_ENV=production
+RUN apk add --no-cache python3 py3-pip
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
+COPY --from=api-build /app/dist ./dist
+COPY scripts ./scripts
+RUN mkdir -p storage/articles
+CMD ["node", "dist/main.js"]

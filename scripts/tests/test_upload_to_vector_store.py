@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import upload_to_vector_store as up  # noqa: E402
@@ -56,11 +57,21 @@ def completed(fid="file-new", size=3200):
 class EstimateChunks(unittest.TestCase):
     def test_small_file_is_one_chunk(self):
         self.assertEqual(up.estimate_chunks(100), 1)
-        self.assertEqual(up.estimate_chunks(3200), 1)  # exactly 800 tokens
+        self.assertEqual(up.estimate_chunks(1600), 1)  # exactly 400 tokens
 
     def test_overlap_stride(self):
-        # 1600 tokens -> 1 + ceil(800/400) = 3
-        self.assertEqual(up.estimate_chunks(6400), 3)
+        # 1600 tokens with 400-token chunks and 40 overlap -> 1 + ceil(1200/360) = 5
+        self.assertEqual(up.estimate_chunks(6400), 5)
+
+    def test_chunk_settings_come_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"VECTOR_CHUNK_TOKENS": "800", "VECTOR_CHUNK_OVERLAP_TOKENS": "400"}):
+            self.assertEqual(up.chunk_settings(), (800, 400))
+            self.assertEqual(up.estimate_chunks(6400), 3)  # 1600 tokens -> 1 + ceil(800/400)
+
+    def test_invalid_chunk_settings_are_rejected(self):
+        for env in ({"VECTOR_CHUNK_TOKENS": "abc"}, {"VECTOR_CHUNK_TOKENS": "100", "VECTOR_CHUNK_OVERLAP_TOKENS": "80"}):
+            with mock.patch.dict(os.environ, env), self.assertRaises(ValueError):
+                up.chunk_settings()
 
     def test_zero_bytes(self):
         self.assertEqual(up.estimate_chunks(0), 1)
@@ -85,8 +96,18 @@ class RunTests(unittest.TestCase):
         })
         self.assertEqual((out["uploaded"], out["failed"]), (1, 0))
         r = out["results"][0]
-        self.assertEqual((r["status"], r["fileId"], r["usageBytes"], r["estimatedChunks"]), ("uploaded", "file-1", 6400, 3))
-        self.assertEqual(client.vs_files.uploaded[0], ("vs_1", "a.md", {"attributes": {"url": "u"}}))
+        self.assertEqual((r["status"], r["fileId"], r["usageBytes"], r["estimatedChunks"]), ("uploaded", "file-1", 6400, 5))
+        self.assertEqual(
+            client.vs_files.uploaded[0],
+            (
+                "vs_1",
+                "a.md",
+                {
+                    "chunking_strategy": {"type": "static", "static": {"max_chunk_size_tokens": 400, "chunk_overlap_tokens": 40}},
+                    "attributes": {"url": "u"},
+                },
+            ),
+        )
 
     def test_replaces_old_file_after_success(self):
         client = FakeClient(lambda n: completed("file-new"))
@@ -220,6 +241,7 @@ class DetectProvider(unittest.TestCase):
         self.assertEqual(up.detect_provider("sk-abc"), "openai")
         self.assertEqual(up.detect_provider("sk-proj-abc"), "openai")
         self.assertEqual(up.detect_provider(" AIzaSyX\n"), "gemini")
+        self.assertEqual(up.detect_provider("AQ.Ab8Example"), "gemini")
 
     def test_unknown_key_names_api_key(self):
         for key in ("", "abc", "Bearer sk-abc"):

@@ -8,6 +8,7 @@ describe('detectProvider', () => {
 
   it('recognises Gemini keys', () => {
     expect(detectProvider('AIzaSyExample')).toBe('gemini');
+    expect(detectProvider('AQ.Ab8Example')).toBe('gemini');
   });
 
   it('ignores surrounding whitespace', () => {

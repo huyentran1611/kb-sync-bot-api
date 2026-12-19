@@ -1,0 +1,5 @@
+openai>=1.66
+google-genai>=1.0
+beautifulsoup4>=4.12
+markdownify>=0.14
+python-dotenv>=1.0

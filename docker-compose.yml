@@ -14,7 +14,10 @@ services:
       - pgdata:/var/lib/postgresql/data
 
   backend:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
     env_file: .env
     environment:
       # inside the compose network the database is reached by its service name

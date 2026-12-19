@@ -89,7 +89,7 @@ export const envSchema = z
     SCRAPER_USER_AGENT: z.string().min(1),
 
     /** API key of the AI provider (OpenAI or Gemini, recognised by its prefix); used by the upload script and the chat. */
-    API_KEY: z.string().min(1).refine(isRecognisedKey, 'API_KEY must be an OpenAI key ("sk-...") or a Gemini key ("AIza...")'),
+    API_KEY: z.string().min(1).refine(isRecognisedKey, 'API_KEY must be an OpenAI key ("sk-...") or a Gemini key ("AIza..." or "AQ....")'),
     /** Where the id of the vector store is kept: created on the first upload, reused on every later run. */
     VECTOR_STORE_STATE_FILE: z.string().min(1),
 

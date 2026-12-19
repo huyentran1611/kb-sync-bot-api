@@ -119,10 +119,15 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
       expect((await http().get(`${API}/sync/status`).expect(200)).body).toEqual({ running: false, job: null });
     });
 
-    it('leaves articles, chat and health public', async () => {
+    it('leaves articles and health public', async () => {
       await raw().get(`${API}/articles`).expect(200);
-      await raw().get(`${API}/chat/conversations`).expect(200);
       await raw().get(`${API}/health`).expect(200);
+    });
+
+    it('keeps the list of everybody\'s conversations for the admin', async () => {
+      await raw().get(`${API}/chat/conversations`).expect(401);
+      await raw().get(`${API}/chat/conversations`).set('Authorization', 'Bearer wrong-token-value-0000').expect(401);
+      await raw().get(`${API}/chat/conversations`).set(ADMIN).expect(200);
     });
   });
 
@@ -251,7 +256,7 @@ describe('Articles, Sync and Dashboard API (e2e)', () => {
       const res = await raw().post(`${API}/chat/messages`).send({ message: 'one too many' }).expect(429);
       expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(1);
       expect(ask).toHaveBeenCalledTimes(max);
-      await raw().get(`${API}/chat/conversations`).expect(200); // only sending is limited
+      await raw().get(`${API}/health`).expect(200); // only sending is limited
     });
 
     it('validates the request body', async () => {

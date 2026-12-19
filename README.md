@@ -1,25 +1,51 @@
-# optibot-api
+# OptiBot mini-clone: daily support-docs sync
 
-Mini OptiBot: scrapes the OptiSigns support articles, converts them to Markdown, uploads them to a vector store (OpenAI Vector Store or Gemini File Search, picked from the key) and answers questions with file search. NestJS + TypeScript, PostgreSQL, a Python upload script. API base: `/api/v1`.
+`main.py` re-scrapes the Zendesk Help Center, converts articles to clean Markdown, and uploads **only new or changed** articles to a vector store (Gemini File Search or OpenAI Vector Store, picked from the key prefix). It runs once and exits (`0` = ok, `1` = failure).
 
-## Setup
-1. `cp .env.example .env`, then set `API_KEY` (an OpenAI `sk-...` or Gemini `AIza...` key), `CHAT_MODEL` (a model of the same provider) `ADMIN_API_TOKEN` (16+ characters) and the DB password. Every value comes from `.env`; a missing one stops the app with its name.
-2. `npm install`, `docker compose up -d postgres`, then `npm run start:dev`. The schema comes from migrations (`DATABASE_MIGRATIONS_RUN=true` applies them at startup; `npm run migration:run` / `migration:revert` by hand).
+## Setup and run
 
-## Run the sync once
-`docker compose run --rm backend npm run sync` scrapes (50 articles with the example `.env`), uploads only what changed and exits `0` on success (`1` on failure). `npm run sync -- --dry-run` uploads nothing. Each run logs `added / updated / skipped`.
-- Run 1: `added=N, updated=0, skipped=0`. Run 2 right after: `added=0, updated=0, skipped=N` and nothing is uploaded.
-- Daily: no scheduler inside the container (`SCRAPER_CRON_ENABLED=false`). The platform cron runs the command above once a day.
-- Latest daily job log: **TODO add public link**
+```bash
+cp .env.sample .env          # set API_KEY (OpenAI "sk-..." or Gemini "AIza..."/"AQ....")
+pip install -r requirements.txt
+python main.py               # or: python main.py --dry-run   (scrape only, no API calls)
+```
 
-## Admin API and chat
-`/sync/*` and `/dashboard/*` need `Authorization: Bearer <ADMIN_API_TOKEN>`; articles and chat are public. Chat is limited per client (`CHAT_RATE_LIMIT_MAX` per `CHAT_RATE_LIMIT_WINDOW_MS`, then `429`).
-`POST /api/v1/chat/messages {"message": "How do I add a YouTube video?"}` answers from the uploaded docs and cites up to 3 `Article URL:` lines.
+Docker (only `API_KEY` is required; everything else has a default, see `.env.sample`):
 
-## How files are chunked and updated
-Files are not split by hand: the provider chunks them while indexing. OpenAI: default strategy, 800-token chunks with 400 overlap. Gemini: set by the upload script, 400-token chunks with 40 overlap. The script logs per file: file id, bytes and an estimated chunk count (the APIs do not return the real count). A file counts as changed when the SHA-256 of its Markdown differs; the old version is deleted after the new one is live.
+```bash
+docker build -t optibot-job .
+docker run --rm -e API_KEY=... optibot-job
+```
+
+Tests: `python -m unittest test_main` and `python -m unittest discover -s scripts/tests`.
+
+## How it works
+
+1. **Scrape**: `GET /api/v2/help_center/en-us/articles.json` (paged, retry with backoff on 429/5xx). Drafts and empty bodies are skipped. Default 50 articles per run; `SCRAPER_MAX_ARTICLES=0` crawls everything.
+2. **Markdown**: nav, header, footer, forms, ads and images are removed; headings, lists, tables and code blocks stay; relative links become absolute. Each file is `<slug>.md` and starts with `Article URL: <url>`, which the bot cites. See [storage/articles/](storage/articles/).
+3. **Delta**: every uploaded file carries `article_id`, `hash` (SHA-256 of the Markdown) and `url` as attributes. A run lists the store, compares hashes and logs `added / updated / skipped`. An updated article is uploaded first and its old version deleted after. The vector store itself is the state (found by name, `VECTOR_STORE_NAME`), so a fresh container each day needs no volume.
+4. **Chunking**: static chunks of 400 tokens with 40 overlap for both Gemini and OpenAI (`VECTOR_CHUNK_TOKENS`, `VECTOR_CHUNK_OVERLAP_TOKENS`). Articles are short and self-contained, so small chunks keep each answer tied to one section. The APIs do not return chunk counts, so the log prints an estimate from file size (about 4 bytes per token).
+
+Example last line of a run: `Job finished: total=50 added=50 updated=0 skipped=0 removed=0 failed=0 files_embedded=50 chunks_embedded=... `. The next run reports `skipped=50`.
+
+## Assistant
+
+Gemini File Search store `optibot-docs` (filled by the job) + the brief's system prompt, verbatim in [src/modules/chat/prompts.ts](src/modules/chat/prompts.ts). Answer to "How do I add a YouTube video?" in the chat UI of this project, with the cited `Article URL:`:
+
+![Sample answer with cited article URL](images/chat-youtube.png)
+
+More screenshots: [dashboard](images/dashboard.png), [articles](images/articles.png).
+
+## Daily job and logs
+
+[`.github/workflows/daily-sync.yml`](.github/workflows/daily-sync.yml) builds the Dockerfile and runs the container every day at 03:00 UTC (also on demand). Add the repository secret `API_KEY`. Logs and the `sync-log` artifact of every run: **<repo URL>/actions/workflows/daily-sync.yml**.
 
 ## What I cut
-- A literal `docker run -e API_KEY=... image` cannot work: the app keeps articles and sync history in PostgreSQL, so it needs a database (compose provides one).
-- Chunking by heading: files are uploaded whole and the provider chunks them. Articles deleted from the support site are only removed on a full crawl (`SYNC_REMOVE_DELETED=true` needs `SCRAPER_MAX_ARTICLES=0`).
-- The real chunk count and the OpenAI and Gemini calls were only tested with fake clients, never against the real APIs.
+
+- Images are dropped from the Markdown, not described.
+- No retry of a single failed upload within the same run: the next day's run picks it up (it counts as `added`/`updated` again).
+- Deleted articles are only removed with `SYNC_REMOVE_DELETED=true` and a full crawl.
+
+## Extras (separate from the job)
+
+`src/` is a NestJS API with PostgreSQL, chat endpoint and sync dashboard backend (`docker build --target api`, `docker-compose.yml`); `optibot-mcp` and `admin-dashboard` are sibling repos.
