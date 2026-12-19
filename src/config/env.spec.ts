@@ -19,6 +19,9 @@ const valid: Record<string, string> = {
   SCRAPER_RETRY_BASE_MS: '500',
   SCRAPER_TIMEOUT_MS: '30000',
   SCRAPER_USER_AGENT: 'TestBot/1.0',
+  SCRAPER_CRON_ENABLED: 'false',
+  SCRAPER_DAILY_CRON: '0 0 * * *',
+  SCRAPER_TIMEZONE: 'UTC',
   API_KEY: 'sk-test',
   VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
   PYTHON_BIN: 'python3',
@@ -55,6 +58,9 @@ describe('validateEnv', () => {
       SCRAPER_RETRY_BASE_MS: 500,
       SCRAPER_TIMEOUT_MS: 30000,
       SCRAPER_USER_AGENT: 'TestBot/1.0',
+      SCRAPER_CRON_ENABLED: false,
+      SCRAPER_DAILY_CRON: '0 0 * * *',
+      SCRAPER_TIMEZONE: 'UTC',
       API_KEY: 'sk-test',
       VECTOR_STORE_STATE_FILE: './storage/vector-store-id',
       PYTHON_BIN: 'python3',
@@ -134,6 +140,25 @@ describe('validateEnv', () => {
 
     it('needs a positive stale-job limit', () => {
       expect(() => validateEnv({ ...valid, SYNC_STALE_JOB_MS: '0' })).toThrow(/SYNC_STALE_JOB_MS/);
+    });
+  });
+
+  describe('scheduler settings', () => {
+    it('names the missing variables', () => {
+      const { SCRAPER_CRON_ENABLED, SCRAPER_DAILY_CRON, SCRAPER_TIMEZONE, ...rest } = valid;
+      void [SCRAPER_CRON_ENABLED, SCRAPER_DAILY_CRON, SCRAPER_TIMEZONE];
+      expect(() => validateEnv(rest)).toThrow(/SCRAPER_CRON_ENABLED: is required; SCRAPER_DAILY_CRON: is required; SCRAPER_TIMEZONE: is required/);
+    });
+
+    it('accepts a real cron expression and time zone', () => {
+      const env = validateEnv({ ...valid, SCRAPER_CRON_ENABLED: 'true', SCRAPER_DAILY_CRON: '30 2 * * *', SCRAPER_TIMEZONE: 'Asia/Ho_Chi_Minh' });
+      expect(env).toMatchObject({ SCRAPER_CRON_ENABLED: true, SCRAPER_DAILY_CRON: '30 2 * * *', SCRAPER_TIMEZONE: 'Asia/Ho_Chi_Minh' });
+    });
+
+    it('rejects an invalid cron expression, time zone or flag', () => {
+      expect(() => validateEnv({ ...valid, SCRAPER_DAILY_CRON: 'every day' })).toThrow(/SCRAPER_DAILY_CRON: must be a valid cron expression/);
+      expect(() => validateEnv({ ...valid, SCRAPER_TIMEZONE: 'Mars/Base' })).toThrow(/SCRAPER_TIMEZONE: must be an IANA time zone/);
+      expect(() => validateEnv({ ...valid, SCRAPER_CRON_ENABLED: 'yes' })).toThrow(/SCRAPER_CRON_ENABLED/);
     });
   });
 

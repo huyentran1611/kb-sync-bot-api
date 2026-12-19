@@ -3,7 +3,7 @@ dist/
 coverage/
 .env
 .env.*
-!.env.sample
+!.env.example
 *.log
 .DS_Store
 __pycache__/
